@@ -1,0 +1,293 @@
+"""
+personalization.py -- Sidecar Personalization Engine (SQLite WAL + in-memory cache).
+Modules:
+  1. user_lexicon & user_ngrams (with KenLM linear interpolation & daily time decay)
+  2. key_confusion (implicit correction mining with EMA & sample_count >= 5 gate)
+  3. session_stats (sliding-window override rate -> adaptive Confidence Gating theta)
+"""
+
+from collections import defaultdict, deque
+import math
+import os
+import queue
+import sqlite3
+import threading
+import time
+
+from .keyboard import TONE_KEYS, VALID_BODY_KEYS, to_keys
+
+
+def _split_syl_keys(keys: str):
+    """Split a raw Daqian key string into [(body, tone), ...]."""
+    syls = []
+    cur = []
+    for ch in keys:
+        if ch in VALID_BODY_KEYS:
+            cur.append(ch)
+        elif ch in TONE_KEYS:
+            if cur:
+                syls.append(("".join(cur), ch))
+                cur = []
+    if cur:
+        syls.append(("".join(cur), " "))
+    return syls
+
+
+class PersonalizationSidecar:
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        self.lock = threading.RLock()
+
+        # In-memory caches
+        self.user_lexicon = defaultdict(dict)  # tuple((body, tone), ...) -> {word: freq}
+        self.ngrams = defaultdict(lambda: defaultdict(float))  # ctx_str -> {target_ch: count}
+        self.ctx_totals = defaultdict(float)  # ctx_str -> total_count
+        self.key_confusion = {}  # (typed_key, intended_key) -> [error_ema, sample_count]
+
+        # Session adaptive gating stats (in-memory only, resets to 3.5 on restart)
+        self.override_window = deque(maxlen=200)
+        self.current_theta = 3.5
+
+        self._write_q = queue.Queue()
+        self._init_db()
+        self._load_all()
+        self._maybe_daily_decay()
+
+        self._writer_thread = threading.Thread(target=self._db_writer_loop, daemon=True)
+        self._writer_thread.start()
+
+    def _connect(self):
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        return conn
+
+    def _init_db(self):
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS user_lexicon (
+                    word TEXT NOT NULL,
+                    zhuyin_seq TEXT NOT NULL,
+                    freq INTEGER NOT NULL DEFAULT 1,
+                    last_used REAL NOT NULL,
+                    PRIMARY KEY (word, zhuyin_seq)
+                );
+                CREATE TABLE IF NOT EXISTS user_ngrams (
+                    context TEXT NOT NULL,
+                    target_char TEXT NOT NULL,
+                    count REAL NOT NULL DEFAULT 1.0,
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (context, target_char)
+                );
+                CREATE TABLE IF NOT EXISTS key_confusion (
+                    typed_key TEXT NOT NULL,
+                    intended_key TEXT NOT NULL,
+                    error_ema REAL NOT NULL DEFAULT 0.0,
+                    sample_count INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (typed_key, intended_key)
+                );
+                CREATE TABLE IF NOT EXISTS meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                """
+            )
+
+    def _load_all(self):
+        with self._connect() as conn:
+            for word, zseq, freq in conn.execute("SELECT word, zhuyin_seq, freq FROM user_lexicon"):
+                key = tuple(tuple(p.split(":")) for p in zseq.split("|") if ":" in p)
+                if key:
+                    self.user_lexicon[key][word] = freq
+
+            for ctx, ch, cnt in conn.execute("SELECT context, target_char, count FROM user_ngrams"):
+                self.ngrams[ctx][ch] = cnt
+                self.ctx_totals[ctx] += cnt
+
+            for tk, ik, ema, sc in conn.execute(
+                "SELECT typed_key, intended_key, error_ema, sample_count FROM key_confusion"
+            ):
+                self.key_confusion[(tk, ik)] = [ema, sc]
+
+    def _maybe_daily_decay(self):
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key='last_decay'").fetchone()
+            last_decay = float(row[0]) if row else 0.0
+            if now - last_decay >= 86400.0:
+                conn.execute("UPDATE user_ngrams SET count = count * 0.98")
+                conn.execute("DELETE FROM user_ngrams WHERE count < 0.05")
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) VALUES('last_decay', ?)",
+                    (str(now),),
+                )
+                with self.lock:
+                    self.ngrams.clear()
+                    self.ctx_totals.clear()
+                    for ctx, ch, cnt in conn.execute("SELECT context, target_char, count FROM user_ngrams"):
+                        self.ngrams[ctx][ch] = cnt
+                        self.ctx_totals[ctx] += cnt
+
+    def _db_writer_loop(self):
+        while True:
+            task = self._write_q.get()
+            if task is None:
+                break
+            try:
+                with self._connect() as conn:
+                    for sql, params in task:
+                        conn.execute(sql, params)
+                    conn.commit()
+            except Exception:
+                pass
+
+    def _enqueue(self, ops):
+        if ops:
+            self._write_q.put(ops)
+
+    # ---- Module 1: User Lexicon & N-gram Cache LM ----
+
+    def lookup_user_words(self, syl_tuple):
+        """Return [(word, bonus_score)] for exact user_lexicon match (freq >= 2)."""
+        with self.lock:
+            bucket = self.user_lexicon.get(syl_tuple)
+            if not bucket:
+                return []
+            return [(w, 1.5 + min(4.0, math.log1p(freq))) for w, freq in bucket.items() if freq >= 2]
+
+    def user_lm_prob(self, hist_tuple, ch: str):
+        """Return (prob, lambda_weight) if user_ngrams has context/char signal, else (None, 0.0)."""
+        with self.lock:
+            if not self.ctx_totals:
+                return None, 0.0
+            for n in (2, 1, 0):
+                ctx = "".join(hist_tuple[-n:]) if n > 0 and len(hist_tuple) >= n else ""
+                if n > 0 and len(hist_tuple) < n:
+                    continue
+                tot = self.ctx_totals.get(ctx, 0.0)
+                if tot > 0.0:
+                    cnt = self.ngrams[ctx].get(ch, 0.0)
+                    if cnt > 0.0:
+                        # Add-k smoothed probability
+                        p = (cnt + 0.1) / (tot + 5.0)
+                        lam = min(0.30, 0.15 + 0.03 * min(5.0, tot))
+                        return p, lam
+            return None, 0.0
+
+    # ---- Module 2: Personalized Key Confusion ----
+
+    def key_cost_adjust(self, kt: str, ko: str, base_cost: float) -> float:
+        """Blend base keyboard cost with personalized EMA confusion cost when sample_count >= 5."""
+        if kt == ko:
+            return base_cost
+        with self.lock:
+            rec = self.key_confusion.get((ko, kt))
+            if not rec or rec[1] < 5:
+                return base_cost
+            ema, _sc = rec
+            # Higher ema -> lower penalty (clamped between 0.35x and 1.0x base_cost)
+            discount = max(0.35, 1.0 - min(0.65, ema * 0.8))
+            return base_cost * discount
+
+    # ---- Module 3: Adaptive Confidence Gating ----
+
+    def get_gating_theta(self) -> float:
+        with self.lock:
+            return self.current_theta
+
+    def _update_theta(self, was_override: bool):
+        self.override_window.append(1 if was_override else 0)
+        if len(self.override_window) >= 20:
+            rate = sum(self.override_window) / len(self.override_window)
+            if rate >= 0.25:
+                self.current_theta = 2.8
+            elif rate >= 0.12:
+                self.current_theta = 3.1
+            else:
+                self.current_theta = 3.5
+
+    # ---- Feedback Ingestion (called after 2s anti-pollution check) ----
+
+    def record_commit(self, keys: str, text: str, ctx_text: str = "", was_override: bool = False):
+        if not text:
+            return
+        now = time.time()
+        ops = []
+
+        with self.lock:
+            self._update_theta(was_override)
+
+            # 1. Update user_ngrams (0-gram, 1-gram, 2-gram)
+            prev_chars = list(ctx_text[-2:]) if ctx_text else []
+            for ch in text:
+                for n in (0, 1, 2):
+                    if n == 0:
+                        c_str = ""
+                    elif len(prev_chars) >= n:
+                        c_str = "".join(prev_chars[-n:])
+                    else:
+                        continue
+                    self.ngrams[c_str][ch] += 1.0
+                    self.ctx_totals[c_str] += 1.0
+                    ops.append((
+                        """
+                        INSERT INTO user_ngrams(context, target_char, count, updated_at)
+                        VALUES(?, ?, 1.0, ?)
+                        ON CONFLICT(context, target_char)
+                        DO UPDATE SET count = count + 1.0, updated_at = excluded.updated_at
+                        """,
+                        (c_str, ch, now),
+                    ))
+                prev_chars.append(ch)
+
+            # 2. Update user_lexicon for multi-char words (or manual selections)
+            syls = _split_syl_keys(keys) if keys else []
+            if len(syls) >= 2 and len(syls) == len(text):
+                syl_tuple = tuple(syls)
+                inc = 2 if was_override else 1
+                self.user_lexicon[syl_tuple][text] = self.user_lexicon[syl_tuple].get(text, 0) + inc
+                zseq = "|".join(f"{b}:{t}" for b, t in syl_tuple)
+                ops.append((
+                    """
+                    INSERT INTO user_lexicon(word, zhuyin_seq, freq, last_used)
+                    VALUES(?, ?, ?, ?)
+                    ON CONFLICT(word, zhuyin_seq)
+                    DO UPDATE SET freq = freq + ?, last_used = excluded.last_used
+                    """,
+                    (text, zseq, inc, now, inc),
+                ))
+
+            # 3. Mine key_confusion on manual override
+            if was_override and syls and len(syls) == len(text):
+                try:
+                    from pypinyin import Style, pinyin
+
+                    for (obs_b, _obs_t), ch in zip(syls, text):
+                        rds = pinyin(ch, style=Style.BOPOMOFO, heteronym=True)[0]
+                        target_bodies = [to_keys(rd)[0] for rd in rds]
+                        # Find closest same-length target body with <= 2 diffs
+                        for tb in target_bodies:
+                            if len(tb) == len(obs_b) and tb != obs_b:
+                                diffs = [(ko, kt) for kt, ko in zip(tb, obs_b) if kt != ko]
+                                if len(diffs) == 1:
+                                    ko, kt = diffs[0]
+                                    ema, sc = self.key_confusion.get((ko, kt), [0.0, 0])
+                                    new_ema = 0.85 * ema + 0.15 * 1.0
+                                    new_sc = sc + 1
+                                    self.key_confusion[(ko, kt)] = [new_ema, new_sc]
+                                    ops.append((
+                                        """
+                                        INSERT INTO key_confusion(typed_key, intended_key, error_ema, sample_count)
+                                        VALUES(?, ?, ?, ?)
+                                        ON CONFLICT(typed_key, intended_key)
+                                        DO UPDATE SET error_ema = ?, sample_count = ?
+                                        """,
+                                        (ko, kt, new_ema, new_sc, new_ema, new_sc),
+                                    ))
+                                break
+                except Exception:
+                    pass
+
+        self._enqueue(ops)
