@@ -10,8 +10,10 @@ import urllib.request
 PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODELS_DIR = os.path.join(PKG_ROOT, "models")
 
+DEFAULT_BASE_URL = "https://huggingface.co/datasets/Ada0220/ZhiYin/resolve/main"
+
 MODEL_FILES = [
-    "lm5_133m_quant.bin",
+    "lm4_133m_0013_quant.bin",
     "reranker_full_int8.onnx",
 ]
 
@@ -31,8 +33,8 @@ def main():
     parser = argparse.ArgumentParser(description="Download Neural Bopomofo IME model files.")
     parser.add_argument(
         "--base-url",
-        default=os.environ.get("NEURAL_IME_MODEL_URL", ""),
-        help="Base URL hosting the model files (e.g., https://github.com/<user>/<repo>/releases/download/v1.0.0)",
+        default=os.environ.get("NEURAL_IME_MODEL_URL", DEFAULT_BASE_URL),
+        help=f"Base URL hosting the model files (default: {DEFAULT_BASE_URL})",
     )
     parser.add_argument("--force", action="store_true", help="Re-download even if files already exist.")
     args = parser.parse_args()
