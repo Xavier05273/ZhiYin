@@ -20,7 +20,13 @@ def main():
     parser.add_argument(
         "--corpus-dir",
         default=os.environ.get("CORPUS_DIR", ""),
-        help="Directory containing train_char_1m.txt, train_100k_noisy.jsonl, tocfl_char_corrections.json, tocfl_words.json",
+        help="Directory containing train_char_1m.txt, train.txt, G2PWModel/, tocfl_words.json",
+    )
+    parser.add_argument(
+        "--max-lines",
+        type=int,
+        default=500000,
+        help="Max lines from train.txt for jieba+pypinyin reading prior estimation",
     )
     args = parser.parse_args()
     if not args.corpus_dir:
@@ -30,12 +36,17 @@ def main():
     t0 = time.time()
 
     char_file = os.path.join(args.corpus_dir, "train_char_1m.txt")
-    read_file = os.path.join(args.corpus_dir, "train_100k_noisy.jsonl")
-    tocfl_char_file = os.path.join(args.corpus_dir, "tocfl_char_corrections.json")
+    text_corpus_file = os.path.join(args.corpus_dir, "train.txt")
+    moe_dir = os.path.join(args.corpus_dir, "G2PWModel")
     tocfl_words_file = os.path.join(args.corpus_dir, "tocfl_words.json")
 
-    print("Building Lexicon from corpus...")
-    lex = Lexicon.build_from_corpus(char_file, read_file, tocfl_char_file)
+    print("Building Lexicon with Taiwan MOE whitelist + jieba word-segmented priors...")
+    lex = Lexicon.build_from_corpus(
+        char_file,
+        moe_dir=moe_dir,
+        text_corpus_file=text_corpus_file,
+        max_text_lines=args.max_lines,
+    )
     lex_out = os.path.join(MODELS_DIR, "lexicon.pkl")
     lex.save(lex_out)
     print(f"Saved {lex_out} ({len(lex.uni)} chars, {len(lex.entries)} bodies) in {time.time() - t0:.2f}s")

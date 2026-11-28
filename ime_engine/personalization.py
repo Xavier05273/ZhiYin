@@ -259,35 +259,4 @@ class PersonalizationSidecar:
                     (text, zseq, inc, now, inc),
                 ))
 
-            # 3. Mine key_confusion on manual override
-            if was_override and syls and len(syls) == len(text):
-                try:
-                    from pypinyin import Style, pinyin
-
-                    for (obs_b, _obs_t), ch in zip(syls, text):
-                        rds = pinyin(ch, style=Style.BOPOMOFO, heteronym=True)[0]
-                        target_bodies = [to_keys(rd)[0] for rd in rds]
-                        # Find closest same-length target body with <= 2 diffs
-                        for tb in target_bodies:
-                            if len(tb) == len(obs_b) and tb != obs_b:
-                                diffs = [(ko, kt) for kt, ko in zip(tb, obs_b) if kt != ko]
-                                if len(diffs) == 1:
-                                    ko, kt = diffs[0]
-                                    ema, sc = self.key_confusion.get((ko, kt), [0.0, 0])
-                                    new_ema = 0.85 * ema + 0.15 * 1.0
-                                    new_sc = sc + 1
-                                    self.key_confusion[(ko, kt)] = [new_ema, new_sc]
-                                    ops.append((
-                                        """
-                                        INSERT INTO key_confusion(typed_key, intended_key, error_ema, sample_count)
-                                        VALUES(?, ?, ?, ?)
-                                        ON CONFLICT(typed_key, intended_key)
-                                        DO UPDATE SET error_ema = ?, sample_count = ?
-                                        """,
-                                        (ko, kt, new_ema, new_sc, new_ema, new_sc),
-                                    ))
-                                break
-                except Exception:
-                    pass
-
         self._enqueue(ops)

@@ -91,6 +91,26 @@ def key_prob(kt: str, ko: str) -> float:
     return p
 
 
+@lru_cache(maxsize=None)
+def key_prob_tagged(kt: str, ko: str):
+    """Return (P(ko | kt), is_adj_only) to separate phonetic confusion from physical neighbors."""
+    conf_targets = CONFUSE_PROB.get(kt, {})
+    p_conf_tot = sum(conf_targets.values())
+    rest = 1.0 - p_conf_tot
+    p = 0.0
+    is_adj_only = False
+    if ko in conf_targets:
+        p += conf_targets[ko]
+    nb_weights = NEIGHBOR_WEIGHTS.get(kt, {})
+    if ko in nb_weights:
+        p += rest * P_ADJ * nb_weights[ko]
+        if ko not in conf_targets:
+            is_adj_only = True
+    if ko == kt:
+        p += rest * (1.0 - P_ADJ)
+    return p, is_adj_only
+
+
 def to_keys(syl: str):
     """Convert a Bopomofo syllable string to (body_keys, tone_key)."""
     body, tone = "", " "

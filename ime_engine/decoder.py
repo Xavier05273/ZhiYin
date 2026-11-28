@@ -7,6 +7,7 @@ import re
 import kenlm
 
 from .keyboard import TONE_KEYS, VALID_BODY_KEYS, keys_to_zhuyin
+from .lexicon import PARTICLE_NEUTRAL_BODIES
 
 LN10 = math.log(10)
 TOK = re.compile(r"<E>|.")
@@ -19,12 +20,17 @@ class Decoder:
         lex,
         word_trie=None,
         sidecar=None,
-        beam=32,
+        beam=16,
         topm=40,
         lm_weight=1.0,
         word_weight=0.12,
         word_len_bonus=0.4,
         top_words=15,
+        t3_lp=-1.0,
+        t2_pen=0.0,
+        t3_pen=1.5,
+        skip_t3_far=True,
+        lm_path=None,
     ):
         self.lm = lm
         self.lex = lex
@@ -36,7 +42,32 @@ class Decoder:
         self.word_weight = word_weight
         self.word_len_bonus = word_len_bonus
         self.top_words = top_words
+        self.t3_lp = t3_lp
+        self.t2_pen = t2_pen
+        self.t3_pen = t3_pen
+        self.skip_t3_far = skip_t3_far
         self.nctx = lm.order - 1
+        self._fast = None
+        if lm_path is not None:
+            try:
+                from .fast_decoder import FastDecoder
+                self._fast = FastDecoder(
+                    lm_path,
+                    self.lex,
+                    self.word_trie,
+                    beam=self.beam,
+                    topm=self.topm,
+                    lm_weight=self.w,
+                    word_weight=self.word_weight,
+                    word_len_bonus=self.word_len_bonus,
+                    top_words=self.top_words,
+                    t3_lp=self.t3_lp,
+                    t2_pen=self.t2_pen,
+                    t3_pen=self.t3_pen,
+                    skip_t3_far=self.skip_t3_far,
+                )
+            except ImportError:
+                pass
 
     def _blended_lm_logprob(self, st, hist, ch: str, out_state) -> float:
         lp_nat = self.lm.BaseScore(st, ch, out_state) * LN10
@@ -114,9 +145,19 @@ class Decoder:
         N = len(obs)
         if N == 0:
             return []
-        exact_chars = self._exact_single_syl_chars(obs)
-        is_single_syl = exact_chars is not None
-        fuzzy_penalty = 4.5 if is_single_syl else 0.0
+
+        use_fast = (
+            self._fast is not None
+            and (self.sidecar is None or (not self.sidecar.user_lexicon and not self.sidecar.ngrams))
+        )
+        if use_fast:
+            results, matched_k = self._fast.decode_all_with_fallback(ctx, obs, 0.0)
+            if matched_k == 0:
+                return []
+            if matched_k < N:
+                tail_zh = keys_to_zhuyin(obs[matched_k:])
+                return [(text + tail_zh, sc) for text, sc in results]
+            return results
 
         hist0 = (("<s>",) + tuple(ctx))[-self.nctx :]
         beams = [dict() for _ in range(N + 1)]
@@ -146,7 +187,7 @@ class Decoder:
                     tone, end = nxt, i + L + 1
                 else:
                     tone, end = None, i + L
-                cands = self.lex.cands(obs[i : i + L], tone, self.topm, fuzzy_penalty=fuzzy_penalty)
+                cands = self.lex.cands(obs[i : i + L], tone, self.topm)
                 if not cands:
                     continue
                 tgt = beams[end]
@@ -221,21 +262,7 @@ class Decoder:
 
         finals = sorted(beams[N].values(), key=lambda v: -v[0])
         if finals:
-            results = [(v[1], v[0]) for v in finals]
-            # Exact-Keystroke Pinning: ensure at least one exact-reading char is in Top-2 for single syllable
-            if exact_chars:
-                exact_set = set(exact_chars)
-                if not any(text in exact_set for text, _ in results[:2]):
-                    pinned = next(((text, sc) for text, sc in results if text in exact_set), None)
-                    if pinned is None:
-                        pinned_text = exact_chars[0]
-                        pinned_sc = results[0][1] - 0.01
-                    else:
-                        pinned_text, _ = pinned
-                        pinned_sc = results[0][1] - 0.01
-                        results = [r for r in results if r[0] != pinned_text]
-                    results.insert(min(1, len(results)), (pinned_text, pinned_sc))
-            return results
+            return [(v[1], v[0]) for v in finals]
 
         # Fallback: preserve longest decoded prefix + show trailing unmatched keys as Zhuyin
         for k in range(N - 1, 0, -1):
@@ -244,3 +271,41 @@ class Decoder:
                 partial = sorted(beams[k].values(), key=lambda v: -v[0])
                 return [(v[1] + tail_zh, v[0]) for v in partial]
         return []
+
+    def char_candidates(self, ctx, target_syl: str, suffix_chars=None, top_n: int = 36):
+        """
+        Return single-character candidates for target_syl ranked by KenLM (left + right context)
+        + reading prior + PersonalizationSidecar.
+        """
+        if not target_syl:
+            return []
+        if target_syl[-1] in TONE_KEYS:
+            body, tone = target_syl[:-1], target_syl[-1]
+        else:
+            body, tone = target_syl, None
+
+        exact_best = {}  # ch -> reading_lp
+        if body in self.lex.entries:
+            for t, ch, lp in self.lex.entries[body]:
+                if tone is None or t == tone or (tone == " " and t == "7" and body in PARTICLE_NEUTRAL_BODIES):
+                    if ch not in exact_best or lp > exact_best[ch]:
+                        exact_best[ch] = lp
+
+        st = self.init_state(ctx)
+        hist = (("<s>",) + tuple(ctx))[-self.nctx :]
+        suf = list(suffix_chars) if suffix_chars else []
+
+        scored = []
+        for ch, lp_read in exact_best.items():
+            out = kenlm.State()
+            lm_score = self._blended_lm_logprob(st, hist, ch, out)
+            cur_st = out
+            for sch in suf:
+                nxt = kenlm.State()
+                lm_score += self.lm.BaseScore(cur_st, sch, nxt) * LN10
+                cur_st = nxt
+            total = lm_score + 0.5 * lp_read
+            scored.append((total, ch))
+
+        scored.sort(key=lambda x: -x[0])
+        return [ch for _sc, ch in scored[:top_n]]

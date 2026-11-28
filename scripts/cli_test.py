@@ -18,16 +18,23 @@ def main():
     print(f"Loaded in {time.time() - t0:.2f}s")
 
     tests = [
-        ("w96u0 ", "", "台灣 / 臺灣"),
-        ("ji393g4", "今天天氣", "真好"),
-        ("c94g4vul3su3", "", "現在是幾點 (noisy)"),
-        ("ej84ji3", "", "大家早安 / 大家好"),
+        ("w96j0 ", "", "台灣 / 臺灣"),
+        ("5p cl3", "今天天氣", "真好"),
+        ("vu04y94g4ru32u03", "", "現在是幾點"),
+        ("284ru8 yl30 ", "", "大家早安"),
+        ("vu,4vu,4a87", "", "謝謝嗎"),
     ]
     for keys, ctx, desc in tests:
         t1 = time.time()
         res = engine.decode(keys, ctx_text=ctx, top_n=5)
         dt = (time.time() - t1) * 1000
         print(f"[{desc}] keys={keys!r} ctx={ctx!r} ({dt:.1f}ms) -> zhuyin={res['zhuyin']!r} cands={res['candidates']}")
+
+    # Verify strict syllable validation (no fault tolerance)
+    assert engine.is_valid_syl("w96")["valid"] is True
+    assert engine.is_valid_syl("1q ")["valid"] is False  # ㄅㄆˉ invalid
+    assert engine.decode("1q ", top_n=5)["candidates"] == []
+    print("[Strict validation] Passed!")
 
     if "--interactive" in sys.argv:
         ctx = ""

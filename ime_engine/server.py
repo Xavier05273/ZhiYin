@@ -44,7 +44,9 @@ def _dedup_candidates(scored_list, top_n: int):
 class IMEEngine:
     def __init__(self, models_dir: str = MODELS_DIR):
         t0 = time.time()
-        lm_path = os.path.join(models_dir, "lm5_133m_quant.bin")
+        lm_path = os.path.join(models_dir, "lm4_133m_0013_quant.bin")
+        if not os.path.exists(lm_path):
+            lm_path = os.path.join(models_dir, "lm5_133m_quant.bin")
         lex_path = os.path.join(models_dir, "lexicon.pkl")
         trie_path = os.path.join(models_dir, "word_trie.pkl")
         onnx_path = os.path.join(models_dir, "reranker_full_int8.onnx")
@@ -59,7 +61,10 @@ class IMEEngine:
         db_path = os.path.join(models_dir, "user_memory.db")
         print(f"[IME] Loading Personalization Sidecar: {db_path}", flush=True)
         self.sidecar = PersonalizationSidecar(db_path)
-        self.decoder = Decoder(self.lm, self.lex, word_trie=self.trie, sidecar=self.sidecar, beam=32, topm=40, lm_weight=1.0)
+        self.decoder = Decoder(
+            self.lm, self.lex, word_trie=self.trie, sidecar=self.sidecar,
+            beam=64, topm=40, lm_weight=1.0, lm_path=lm_path,
+        )
         print(f"[IME] Loading ONNX INT8 Reranker: {onnx_path}", flush=True)
         self.reranker = RerankerEngine(onnx_path, tok_path, num_threads=4)
         self.decode_lock = threading.Lock()
@@ -88,6 +93,25 @@ class IMEEngine:
         if cached is not None:
             return {"ok": True, "ready": True, "candidates": cached}
         return {"ok": True, "ready": False, "candidates": []}
+
+    def is_valid_syl(self, syl: str):
+        if not syl or len(syl) < 2:
+            return {"ok": True, "valid": False}
+        body, tone = syl[:-1], syl[-1]
+        return {"ok": True, "valid": self.lex.is_exact_valid(body, tone)}
+
+    def valid_syls(self):
+        self.lex._ensure_vgd_index()
+        return {"ok": True, "syls": [b + t for b, t in self.lex.valid_syl_tones]}
+
+    def char_cands(self, syl: str, ctx_text: str = "", suffix_text: str = "", top_n: int = 36):
+        if not syl:
+            return {"ok": True, "candidates": []}
+        ctx_tokens = TOK.findall(ctx_text)[-12:] if ctx_text else []
+        suf_tokens = list(suffix_text[:2]) if suffix_text else []
+        with self.decode_lock:
+            cands = self.decoder.char_candidates(ctx_tokens, syl, suffix_chars=suf_tokens, top_n=top_n)
+        return {"ok": True, "candidates": cands}
 
     def decode(self, keys: str, ctx_text: str = "", top_n: int = 9):
         if not keys:
@@ -175,6 +199,17 @@ class IMETCPHandler(socketserver.StreamRequestHandler):
                     resp = ENGINE.poll_rerank(
                         keys=req.get("keys", ""),
                         ctx_text=req.get("ctx", ""),
+                    )
+                elif cmd == "is_valid_syl":
+                    resp = ENGINE.is_valid_syl(syl=req.get("syl", ""))
+                elif cmd == "valid_syls":
+                    resp = ENGINE.valid_syls()
+                elif cmd == "char_cands":
+                    resp = ENGINE.char_cands(
+                        syl=req.get("syl", ""),
+                        ctx_text=req.get("ctx", ""),
+                        suffix_text=req.get("suffix", ""),
+                        top_n=int(req.get("top_n", 36)),
                     )
                 elif cmd == "learn_commit":
                     ENGINE.sidecar.record_commit(

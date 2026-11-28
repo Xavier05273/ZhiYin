@@ -10,12 +10,8 @@ import re
 from collections import Counter, defaultdict
 
 from .keyboard import (
-    MEDIAL_KEYS,
-    P_DEL,
     P_SPACE_DROP,
     P_TONE_DROP,
-    P_TRANS,
-    key_prob,
     to_keys,
 )
 
@@ -45,13 +41,13 @@ CUSTOM_INTERJECTIONS = [
 
 def _tone_cost(obs_tone, target_tone: str, target_body: str):
     """Return channel cost for matching obs_tone against target_tone, or None if disallowed."""
-    pd = P_SPACE_DROP if target_tone == " " else P_TONE_DROP
     if obs_tone is None:
+        pd = P_SPACE_DROP if target_tone == " " else P_TONE_DROP
         return -math.log(pd)
     if target_tone == obs_tone:
-        return -math.log(1 - pd)
+        return 0.0
     if obs_tone == " " and target_tone == "7" and target_body in PARTICLE_NEUTRAL_BODIES:
-        return -math.log(1 - P_SPACE_DROP) + PARTICLE_NEUTRAL_PENALTY
+        return PARTICLE_NEUTRAL_PENALTY
     return None
 
 
@@ -101,9 +97,22 @@ class Lexicon:
         self._all_cache = {}
         self._cache = {}
         self._syl_cache = {}
+        self._tagged_cache = {}
+        self.valid_syl_tones = None
 
     @classmethod
-    def build_from_corpus(cls, char_file, reading_file=None, tocfl_char_file=None, min_freq=2, pseudo=0.1):
+    def build_from_corpus(
+        cls,
+        char_file,
+        reading_file=None,
+        tocfl_char_file=None,
+        moe_dir=None,
+        text_corpus_file=None,
+        max_text_lines=500000,
+        min_freq=2,
+        alpha=0.1,
+    ):
+        import jieba
         from pypinyin import Style, pinyin
 
         lex = cls()
@@ -114,8 +123,56 @@ class Lexicon:
         total = sum(cnt.values())
         lex.uni = {c: math.log(n / total) for c, n in cnt.items() if n >= min_freq}
 
+        # 1. Load Taiwan MOE whitelist (MONOPHONIC_CHARS.txt + POLYPHONIC_CHARS.txt)
+        moe_whitelist = defaultdict(set)
+        if moe_dir and os.path.isdir(moe_dir):
+            for fname in ("MONOPHONIC_CHARS.txt", "POLYPHONIC_CHARS.txt"):
+                fpath = os.path.join(moe_dir, fname)
+                if os.path.exists(fpath):
+                    with open(fpath, encoding="utf-8") as f:
+                        for line in f:
+                            parts = line.strip().split("\t")
+                            if len(parts) != 2:
+                                continue
+                            ch, zh = parts
+                            if not CJK.fullmatch(ch):
+                                continue
+                            # G2PW format uses 1..5 at end; convert 1 -> ' ' (or no mark) for to_keys
+                            if zh and zh[-1] in "12345":
+                                zh_norm = zh[:-1] + ("1" if zh[-1] == "1" else zh[-1])
+                            else:
+                                zh_norm = zh
+                            body, tone = to_keys(zh_norm)
+                            if body:
+                                moe_whitelist[ch].add((body, tone))
+
         reads = defaultdict(float)
-        if reading_file and os.path.exists(reading_file):
+
+        # 2. Word-segmented corpus statistics for real P(reading | char)
+        if text_corpus_file and os.path.exists(text_corpus_file):
+            with open(text_corpus_file, encoding="utf-8") as f:
+                for idx, line in enumerate(f):
+                    if max_text_lines and idx >= max_text_lines:
+                        break
+                    line = line.strip()
+                    if not line:
+                        continue
+                    for word in jieba.cut(line):
+                        if not any(CJK.fullmatch(c) for c in word):
+                            continue
+                        pys = pinyin(word, style=Style.BOPOMOFO, heteronym=False, errors="ignore")
+                        if len(pys) != len(word):
+                            continue
+                        for ch, py_item in zip(word, pys):
+                            if ch not in lex.uni or not py_item:
+                                continue
+                            body, tone = to_keys(py_item[0])
+                            if not body:
+                                continue
+                            if moe_whitelist and ch in moe_whitelist and (body, tone) not in moe_whitelist[ch]:
+                                continue
+                            reads[(body, tone, ch)] += 1.0
+        elif reading_file and os.path.exists(reading_file):
             with open(reading_file, encoding="utf-8") as f:
                 for line in f:
                     d = json.loads(line)
@@ -124,33 +181,41 @@ class Lexicon:
                             continue
                         for ch, cs in zip(seg["text"], seg["clean_syls"]):
                             if ch in lex.uni:
-                                reads[(cs[:-1], cs[-1], ch)] += 1
+                                reads[(cs[:-1], cs[-1], ch)] += 1.0
 
-        if tocfl_char_file and os.path.exists(tocfl_char_file):
-            with open(tocfl_char_file, "r", encoding="utf-8") as f:
-                corrections = json.load(f)
-            for ch, reading_list in corrections.items():
-                if ch in lex.uni:
-                    for r_item in reading_list:
-                        reads[(r_item["body"], r_item["tone"], ch)] += r_item["count"]
-
+        # Ensure all valid MOE readings (or pypinyin fallback for chars outside MOE) exist
+        char_valid_readings = defaultdict(set)
+        for (b, t, ch) in reads:
+            char_valid_readings[ch].add((b, t))
         for ch in lex.uni:
-            for rd in pinyin(ch, style=Style.BOPOMOFO, heteronym=True)[0]:
-                body, tone = to_keys(rd)
-                if body and (body, tone, ch) not in reads:
-                    reads[(body, tone, ch)] = pseudo
+            if moe_whitelist and ch in moe_whitelist:
+                for b, t in moe_whitelist[ch]:
+                    char_valid_readings[ch].add((b, t))
+            elif not char_valid_readings[ch]:
+                for rd in pinyin(ch, style=Style.BOPOMOFO, heteronym=True)[0]:
+                    body, tone = to_keys(rd)
+                    if body:
+                        char_valid_readings[ch].add((body, tone))
 
         tot = Counter()
-        for (_, _, ch), c in reads.items():
+        for (_b, _t, ch), c in reads.items():
             tot[ch] += c
 
-        for (b, t, ch), c in reads.items():
-            lex.entries[b].append((t, ch, math.log(c / tot[ch])))
-            lex.pairs.add((b, t, ch))
+        for ch, valid_set in char_valid_readings.items():
+            v_cnt = len(valid_set)
+            if v_cnt == 0:
+                continue
+            denom = tot[ch] + alpha * v_cnt
+            for b, t in valid_set:
+                c = reads.get((b, t, ch), 0.0)
+                lp = math.log((c + alpha) / denom)
+                lex.entries[b].append((t, ch, lp))
+                lex.pairs.add((b, t, ch))
 
         for b in lex.entries:
             lex.by_len[len(b)].append(b)
         lex.max_len = max(lex.by_len) if lex.by_len else 0
+        lex._apply_custom_interjections()
         return lex
 
     def save(self, pkl_path: str):
@@ -190,39 +255,9 @@ class Lexicon:
                 self.max_len = max(self.max_len, len(body))
 
     def _match_body_costs(self, obs_body: str):
-        best_body_costs = {}
-        # 1. Equal-length substitution + transposition
-        for tb in self.by_len.get(len(obs_body), ()):
-            if len(tb) == 2 and tb[0] == obs_body[1] and tb[1] == obs_body[0]:
-                c_trans = -math.log(P_TRANS)
-                if tb not in best_body_costs or c_trans < best_body_costs[tb]:
-                    best_body_costs[tb] = c_trans
-                continue
-
-            cost, errs, ok = 0.0, 0, True
-            for kt, ko in zip(tb, obs_body):
-                p = key_prob(kt, ko)
-                if p == 0:
-                    ok = False
-                    break
-                if kt != ko:
-                    errs += 1
-                    if errs > 2:
-                        ok = False
-                        break
-                cost -= math.log(p)
-            if ok and (tb not in best_body_costs or cost < best_body_costs[tb]):
-                best_body_costs[tb] = cost
-
-        # 2. Missing medial key (deletion)
-        for tb in self.by_len.get(len(obs_body) + 1, ()):
-            if len(tb) == 3 and tb[1] in MEDIAL_KEYS:
-                if tb[0] == obs_body[0] and tb[2] == obs_body[1]:
-                    c_del = -math.log(P_DEL)
-                    if tb not in best_body_costs or c_del < best_body_costs[tb]:
-                        best_body_costs[tb] = c_del
-
-        return best_body_costs
+        if obs_body in self.entries:
+            return {obs_body: 0.0}
+        return {}
 
     def get_syl_candidates(self, obs_body: str, obs_tone):
         key = (obs_body, obs_tone)
@@ -269,3 +304,39 @@ class Lexicon:
         ranked = sorted(best.items(), key=lambda kv: kv[1] - self.uni[kv[0]])[:topm]
         self._cache[key] = ranked
         return ranked
+
+    def _ensure_vgd_index(self):
+        if getattr(self, "valid_syl_tones", None) is None:
+            self.valid_syl_tones = {(b, t) for b, items in self.entries.items() for t, _, _ in items}
+            for b in PARTICLE_NEUTRAL_BODIES:
+                self.valid_syl_tones.add((b, " "))
+            self._tagged_cache = {}
+
+    def is_exact_valid(self, obs_body: str, obs_tone) -> bool:
+        self._ensure_vgd_index()
+        if obs_tone is not None:
+            return (obs_body, obs_tone) in self.valid_syl_tones
+        return obs_body in self.entries
+
+    def tagged_cands(self, obs_body: str, obs_tone, topm: int, fuzzy_penalty: float = 0.0):
+        """Return exact-match candidates as (core, [], [])."""
+        self._ensure_vgd_index()
+        key = (obs_body, obs_tone, topm, fuzzy_penalty)
+        hit = self._tagged_cache.get(key)
+        if hit is not None:
+            return hit
+
+        best = {}
+        if obs_body in self.entries:
+            for tone, ch, lp in self.entries[obs_body]:
+                tc = _tone_cost(obs_tone, tone, obs_body)
+                if tc is None:
+                    continue
+                c = tc - lp
+                if ch not in best or c < best[ch]:
+                    best[ch] = c
+
+        core = sorted(best.items(), key=lambda kv: kv[1] - self.uni[kv[0]])[:topm]
+        res = (core, [], [])
+        self._tagged_cache[key] = res
+        return res

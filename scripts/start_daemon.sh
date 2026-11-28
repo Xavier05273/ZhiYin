@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_ROOT="$(dirname "$SCRIPT_DIR")"
 if [ -x "$PKG_ROOT/.venv/bin/python" ]; then
     VENV_PY="$PKG_ROOT/.venv/bin/python"
+elif [ -x "/home/minch/workspace/corpus/cleaned_ime_data/merged/venv/bin/python" ]; then
+    VENV_PY="/home/minch/workspace/corpus/cleaned_ime_data/merged/venv/bin/python"
 else
     VENV_PY="$(command -v python3)"
 fi

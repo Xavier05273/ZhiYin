@@ -16,6 +16,10 @@ import socket
 import subprocess
 import threading
 import time
+try:
+    import winsound
+except ImportError:
+    winsound = None
 
 from keycodes import (
     VK_BACK,
@@ -111,19 +115,9 @@ def pop_last_syllable(completed_keys: str) -> str:
 
 def apply_body_key(pending_keys: str, ch: str):
     """
-    Conditional Bopomofo slot replacement for the current syllable:
-      1. Repeated identical key -> collapse (prevents ㄗㄗㄗㄗㄗ).
-      2. Different initial after a standalone empty-rhyme initial (ㄓㄔㄕㄖㄗㄘㄙ)
-         -> returns (auto_completed_syl, new_pending_keys).
-      3. Different initial after non-standalone initial, or different medial/final
-         -> overwrite that slot in canonical order (聲母 -> 介音 -> 韻母).
-    Returns (auto_completed_syl_or_None, new_pending_keys).
+    Standard Bopomofo slot replacement in canonical order (聲母 -> 介音 -> 韻母),
+    matching Microsoft Bopomofo behavior.
     """
-    if ch in INITIAL_KEYS and pending_keys in STANDALONE_INITIALS:
-        if ch == pending_keys:
-            return None, pending_keys
-        return pending_keys + " ", ch
-
     init = med = fin = ""
     for k in pending_keys:
         if k in INITIAL_KEYS:
@@ -232,6 +226,32 @@ class DaemonClient:
 _CLIENT = DaemonClient()
 _LEARN_CLIENT = DaemonClient()
 _LEARN_QUEUE: queue.Queue = queue.Queue()
+_VALID_SYLS = None
+
+
+def _beep():
+    if winsound is not None:
+        try:
+            winsound.MessageBeep()
+        except Exception:
+            pass
+
+
+def _is_valid_syllable(body: str, tone: str) -> bool:
+    global _VALID_SYLS
+    if not body or tone not in TONE_KEYS:
+        return False
+    if _VALID_SYLS is None:
+        resp = _CLIENT.request({"cmd": "valid_syls"})
+        syls = resp.get("syls")
+        if resp.get("ok") and isinstance(syls, list):
+            _VALID_SYLS = set(syls)
+    if _VALID_SYLS is not None:
+        return (body + tone) in _VALID_SYLS
+    resp = _CLIENT.request({"cmd": "is_valid_syl", "syl": body + tone})
+    if resp.get("ok"):
+        return bool(resp.get("valid", False))
+    return True
 
 _DEBUG_TRACE = False
 _TRACE_LOG_PATH = "C:/temp/ime_trace.log"
@@ -271,6 +291,9 @@ class NeuralBopomofoTextService(TextService):
         self.pending_keys = ""
         self.ctx_text = ""
         self.candidates = []
+        self.cand_items = []
+        self._cand_target_idx = 0
+        self.pinned_chars = {}
         self._last_completed_keys = ""
         self._rerank_pending = False
         self.selecting = False
@@ -302,6 +325,9 @@ class NeuralBopomofoTextService(TextService):
         self.syl_cursor = 0
         self.pending_keys = ""
         self.candidates = []
+        self.cand_items = []
+        self._cand_target_idx = 0
+        self.pinned_chars = {}
         self._last_completed_keys = ""
         self._rerank_pending = False
         self.selecting = False
@@ -331,6 +357,9 @@ class NeuralBopomofoTextService(TextService):
         self.syl_cursor = 0
         self.pending_keys = ""
         self.candidates = []
+        self.cand_items = []
+        self._cand_target_idx = 0
+        self.pinned_chars = {}
         self._last_completed_keys = ""
         self._rerank_pending = False
         self.selecting = False
@@ -339,9 +368,35 @@ class NeuralBopomofoTextService(TextService):
         self.setShowCandidates(False)
         self.setCompositionString("")
 
+    def _apply_pinned_to_text(self, text: str) -> str:
+        if not self.pinned_chars or not text:
+            return text
+        chars = list(text)
+        for idx, ch in self.pinned_chars.items():
+            if 0 <= idx < len(chars):
+                chars[idx] = ch
+        return "".join(chars)
+
+    def _shift_pinned_insert(self, pos: int):
+        if not self.pinned_chars:
+            return
+        self.pinned_chars = {(k + 1 if k >= pos else k): v for k, v in self.pinned_chars.items()}
+
+    def _shift_pinned_delete(self, pos: int):
+        if not self.pinned_chars:
+            return
+        new_p = {}
+        for k, v in self.pinned_chars.items():
+            if k < pos:
+                new_p[k] = v
+            elif k > pos:
+                new_p[k - 1] = v
+        self.pinned_chars = new_p
+
     def _current_comp_and_cursor(self):
         if self.syl_list:
-            completed_display = self.candidates[0] if self.candidates else keys_to_zhuyin(self._completed_keys())
+            base = self.candidates[0] if self.candidates else keys_to_zhuyin(self._completed_keys())
+            completed_display = self._apply_pinned_to_text(base)
         else:
             completed_display = ""
         pending_zh = keys_to_zhuyin(self.pending_keys)
@@ -427,16 +482,55 @@ class NeuralBopomofoTextService(TextService):
         if self.selecting:
             self._refresh_cand_window()
 
+    def _open_candidate_menu(self):
+        self._maybe_apply_pending_rerank()
+        if not self.syl_list:
+            return
+        target_idx = (self.syl_cursor - 1) if self.syl_cursor > 0 else 0
+        target_idx = min(target_idx, len(self.syl_list) - 1)
+        base = self.candidates[0] if self.candidates else ""
+        comp_text = self._apply_pinned_to_text(base)
+        left_ctx = (self.ctx_text + comp_text[:target_idx])[-20:]
+        right_ctx = comp_text[target_idx + 1 : target_idx + 3]
+
+        resp = _CLIENT.request({
+            "cmd": "char_cands",
+            "syl": self.syl_list[target_idx],
+            "ctx": left_ctx,
+            "suffix": right_ctx,
+            "top_n": 36,
+        })
+        cands = resp.get("candidates") or []
+        if not cands:
+            cands = self.candidates
+        if not cands:
+            return
+        self.cand_items = cands
+        self._cand_target_idx = target_idx
+        self.selecting = True
+        self.cand_page = 0
+        self.cand_cursor = 0
+        self._refresh_cand_window()
+
+    def _apply_selected_char(self, chosen: str):
+        self.pinned_chars[self._cand_target_idx] = chosen
+        self.selecting = False
+        self.setShowCandidates(False)
+        comp_str, cur_pos = self._current_comp_and_cursor()
+        self.setCompositionString(comp_str)
+        self.setCompositionCursor(cur_pos)
+
     def _refresh_cand_window(self):
-        if not self.candidates:
+        items = self.cand_items if self.cand_items else self.candidates
+        if not items:
             self.selecting = False
             self.setShowCandidates(False)
             return
         start = self.cand_page * CANDS_PER_PAGE
-        page_cands = self.candidates[start : start + CANDS_PER_PAGE]
+        page_cands = items[start : start + CANDS_PER_PAGE]
         if not page_cands:
             self.cand_page = 0
-            page_cands = self.candidates[:CANDS_PER_PAGE]
+            page_cands = items[:CANDS_PER_PAGE]
         self.cand_cursor = min(self.cand_cursor, len(page_cands) - 1)
         self.setCandidateList(page_cands)
         self.setCandidateCursor(self.cand_cursor)
@@ -541,21 +635,21 @@ class NeuralBopomofoTextService(TextService):
 
         # Candidate selection mode
         if self.selecting:
+            items = self.cand_items if self.cand_items else self.candidates
             start = self.cand_page * CANDS_PER_PAGE
-            page_cands = self.candidates[start : start + CANDS_PER_PAGE]
+            page_cands = items[start : start + CANDS_PER_PAGE]
             if kc == VK_ESCAPE:
                 self.selecting = False
                 self.setShowCandidates(False)
                 return True
             if kc == VK_RETURN:
                 if page_cands:
-                    is_override = (self.cand_page * CANDS_PER_PAGE + self.cand_cursor) > 0
-                    self._commit(page_cands[self.cand_cursor], was_override=is_override)
+                    self._apply_selected_char(page_cands[self.cand_cursor])
                 return True
             if kc in (VK_DOWN, VK_RIGHT):
                 if self.cand_cursor + 1 < len(page_cands):
                     self.cand_cursor += 1
-                elif start + CANDS_PER_PAGE < len(self.candidates):
+                elif start + CANDS_PER_PAGE < len(items):
                     self.cand_page += 1
                     self.cand_cursor = 0
                 self._refresh_cand_window()
@@ -568,8 +662,16 @@ class NeuralBopomofoTextService(TextService):
                     self.cand_cursor = CANDS_PER_PAGE - 1
                 self._refresh_cand_window()
                 return True
+            if kc == VK_SPACE:
+                if start + CANDS_PER_PAGE < len(items):
+                    self.cand_page += 1
+                else:
+                    self.cand_page = 0
+                self.cand_cursor = 0
+                self._refresh_cand_window()
+                return True
             if kc == VK_NEXT:
-                if start + CANDS_PER_PAGE < len(self.candidates):
+                if start + CANDS_PER_PAGE < len(items):
                     self.cand_page += 1
                     self.cand_cursor = 0
                     self._refresh_cand_window()
@@ -585,8 +687,7 @@ class NeuralBopomofoTextService(TextService):
                 if ch in "123456789":
                     idx = int(ch) - 1
                     if idx < len(page_cands):
-                        is_override = (self.cand_page * CANDS_PER_PAGE + idx) > 0
-                        self._commit(page_cands[idx], was_override=is_override)
+                        self._apply_selected_char(page_cands[idx])
                         return True
             return True
 
@@ -625,24 +726,21 @@ class NeuralBopomofoTextService(TextService):
                     self.pending_keys = self.pending_keys[:-1]
                 elif self.syl_cursor > 0:
                     del self.syl_list[self.syl_cursor - 1]
+                    self._shift_pinned_delete(self.syl_cursor - 1)
                     self.syl_cursor -= 1
                 self._update_candidates()
                 return True
             if kc == VK_DELETE:
                 if not self.pending_keys and self.syl_cursor < len(self.syl_list):
                     del self.syl_list[self.syl_cursor]
+                    self._shift_pinned_delete(self.syl_cursor)
                     self._update_candidates()
                 return True
             if kc == VK_RETURN:
-                self._commit(self._current_comp_text())
+                self._commit(self._current_comp_text(), was_override=bool(self.pinned_chars))
                 return True
             if kc in (VK_DOWN, VK_TAB):
-                self._maybe_apply_pending_rerank()
-                if self.candidates:
-                    self.selecting = True
-                    self.cand_page = 0
-                    self.cand_cursor = 0
-                    self._refresh_cand_window()
+                self._open_candidate_menu()
                 return True
 
         if keyEvent.isPrintableChar():
@@ -652,30 +750,34 @@ class NeuralBopomofoTextService(TextService):
                     if not self._has_comp():
                         return False
                     if self.pending_keys:
+                        if not _is_valid_syllable(self.pending_keys, ch):
+                            _beep()
+                            return True
                         self.syl_list.insert(self.syl_cursor, self.pending_keys + ch)
+                        self._shift_pinned_insert(self.syl_cursor)
                         self.syl_cursor += 1
                         self.pending_keys = ""
                         self._update_candidates()
                         return True
                     # Cursor is right after a completed syllable (no pending Zhuyin)
                     if ch == " ":
-                        self._maybe_apply_pending_rerank()
-                        if self.candidates:
-                            self.selecting = True
-                            self.cand_page = 0
-                            self.cand_cursor = 0
-                            self._refresh_cand_window()
+                        self._open_candidate_menu()
                         return True
                     if self.syl_cursor > 0:
                         # Replace tone of the syllable immediately before cursor
                         prev = self.syl_list[self.syl_cursor - 1]
+                        if not _is_valid_syllable(prev[:-1], ch):
+                            _beep()
+                            return True
                         self.syl_list[self.syl_cursor - 1] = prev[:-1] + ch
+                        self.pinned_chars.pop(self.syl_cursor - 1, None)
                         self._update_candidates()
                     return True
 
                 auto_syl, new_pending = apply_body_key(self.pending_keys, ch)
                 if auto_syl is not None:
                     self.syl_list.insert(self.syl_cursor, auto_syl)
+                    self._shift_pinned_insert(self.syl_cursor)
                     self.syl_cursor += 1
                 self.pending_keys = new_pending
                 self._update_candidates()
