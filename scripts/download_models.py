@@ -14,7 +14,7 @@ DEFAULT_BASE_URL = "https://huggingface.co/datasets/Ada0220/ZhiYin/resolve/main"
 
 MODEL_FILES = [
     "lm4_133m_0013_quant.bin",
-    "reranker_full_int8.onnx",
+    "reranker_full_kv_int8.onnx",
 ]
 
 

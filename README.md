@@ -12,7 +12,7 @@
 ## 目錄結構
 
 - `ime_engine/`：推論核心（大千鍵位、台灣教育部字音白名單詞庫、C++ / Python KenLM 解碼器、NumPy + ONNX INT8 重排器、TCP 常駐伺服器）
-- `models/`：詞庫與模型檔案（`lexicon.pkl`、`word_trie.pkl`、`tokenizer.json` 已附帶；大型權重 `lm4_133m_0013_quant.bin` 與 `reranker_full_int8.onnx` 託管於 [Hugging Face](https://huggingface.co/datasets/Ada0220/ZhiYin)）
+- `models/`：詞庫與模型檔案（`lexicon.pkl`、`word_trie.pkl`、`tokenizer.json` 已附帶；大型權重 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 託管於 [Hugging Face](https://huggingface.co/datasets/Ada0220/ZhiYin)）
 - `pime_plugin/`：Windows PIME 系統輸入法外掛
 - `windows_installer/`：Windows 一鍵安裝 / 解除安裝腳本
 - `scripts/`：WSL2 環境建置 (`setup_wsl.sh`)、模型下載 (`download_models.py`)、背景服務啟動 (`start_daemon.sh`)、CLI 測試 (`cli_test.py`)
@@ -29,7 +29,7 @@ bash scripts/setup_wsl.sh
 
 ### 2. 下載模型權重
 
-由於 `lm4_133m_0013_quant.bin` 與 `reranker_full_int8.onnx` 超過 GitHub 單檔 100 MB 限制，已託管於 [Ada0220/ZhiYin](https://huggingface.co/datasets/Ada0220/ZhiYin)，可直接執行：
+由於 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 超過或接近 GitHub 單檔限制，已託管於 [Ada0220/ZhiYin](https://huggingface.co/datasets/Ada0220/ZhiYin)，可直接執行：
 
 ```bash
 .venv/bin/python scripts/download_models.py
