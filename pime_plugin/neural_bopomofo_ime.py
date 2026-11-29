@@ -145,6 +145,10 @@ class DaemonClient:
 
     def _connect(self, timeout=1.5):
         s = socket.create_connection((self.host, self.port), timeout=timeout)
+        try:
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
         s.settimeout(3.0)
         self.sock = s
         self.rfile = s.makefile("r", encoding="utf-8")

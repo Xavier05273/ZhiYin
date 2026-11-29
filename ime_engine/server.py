@@ -8,6 +8,7 @@ Listens on 0.0.0.0:18493 with a 30ms latency budget:
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import json
 import os
+import socket
 import socketserver
 import sys
 import threading
@@ -52,7 +53,8 @@ class IMEEngine:
             lm_path = os.path.join(models_dir, "lm5_133m_quant.bin")
         lex_path = os.path.join(models_dir, "lexicon.pkl")
         trie_path = os.path.join(models_dir, "word_trie.pkl")
-        onnx_path = os.path.join(models_dir, "reranker_full_int8.onnx")
+        onnx_kv_path = os.path.join(models_dir, "reranker_full_kv_int8.onnx")
+        onnx_path = onnx_kv_path if os.path.exists(onnx_kv_path) else os.path.join(models_dir, "reranker_full_int8.onnx")
         tok_path = os.path.join(models_dir, "tokenizer.json")
 
         print(f"[IME] Loading KenLM: {lm_path}", flush=True)
@@ -78,11 +80,12 @@ class IMEEngine:
 
     def _run_rerank_and_cache(self, cache_key, raw_cands, ctx_text: str, top_n: int, gating_theta: float):
         with self.rerank_lock:
+            rerank_k = 8 if self.reranker.use_kv_cache else 4
             _, _, reranked = self.reranker.rerank(
                 raw_cands,
                 ctx_text=ctx_text,
                 alpha=0.15,
-                rerank_k=8,
+                rerank_k=rerank_k,
                 gating_theta=gating_theta,
             )
         deduped = _dedup_candidates(reranked, top_n)
@@ -92,7 +95,7 @@ class IMEEngine:
         return deduped
 
     def poll_rerank(self, keys: str, ctx_text: str = ""):
-        cached = self.rerank_cache.get((ctx_text, keys))
+        cached = self.rerank_cache.get((ctx_text, keys, self.sidecar.version))
         if cached is not None:
             return {"ok": True, "ready": True, "candidates": cached}
         return {"ok": True, "ready": False, "candidates": []}
@@ -121,7 +124,7 @@ class IMEEngine:
             return {"ok": True, "zhuyin": "", "candidates": [], "rerank_pending": False}
 
         t_start = time.perf_counter()
-        cache_key = (ctx_text, keys)
+        cache_key = (ctx_text, keys, self.sidecar.version)
         cached = self.rerank_cache.get(cache_key)
         if cached is not None:
             return {
@@ -141,11 +144,14 @@ class IMEEngine:
         gating_theta = self.sidecar.get_gating_theta()
         # Fast-path: single candidate or Confidence Gating skips neural rerank
         if len(raw_cands) == 1 or (raw_cands[0][1] - raw_cands[1][1]) >= gating_theta:
-            deduped = _dedup_candidates(raw_cands, top_n)
+            deduped = _dedup_candidates(raw_cands, max(top_n, 27))
+            if len(self.rerank_cache) > 256:
+                self.rerank_cache.clear()
+            self.rerank_cache[cache_key] = deduped
             return {
                 "ok": True,
                 "zhuyin": keys_to_zhuyin(keys),
-                "candidates": deduped,
+                "candidates": deduped[:top_n],
                 "rerank_pending": False,
             }
 
@@ -182,6 +188,13 @@ ENGINE = None
 
 
 class IMETCPHandler(socketserver.StreamRequestHandler):
+    def setup(self):
+        super().setup()
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
     def handle(self):
         while True:
             line = self.rfile.readline()

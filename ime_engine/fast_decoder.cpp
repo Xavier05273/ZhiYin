@@ -5,11 +5,13 @@
 #include "lm/virtual_interface.hh"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -105,6 +107,31 @@ struct BackNode {
     const std::string *piece;
 };
 
+struct UserWordEntry {
+    std::string word;
+    std::vector<lm::WordIndex> wids;
+    double bonus;
+};
+
+inline uint64_t hash_ngram_ctx(uint8_t n, lm::WordIndex w1, lm::WordIndex w2) {
+    uint64_t h = 14695981039346656037ULL;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ULL;
+    };
+    mix(n);
+    if (n >= 1) mix(w1);
+    if (n >= 2) mix(w2);
+    return h;
+}
+
+inline uint64_t hash_ngram_full(uint8_t n, lm::WordIndex w1, lm::WordIndex w2, lm::WordIndex target) {
+    uint64_t h = hash_ngram_ctx(n, w1, w2);
+    h ^= static_cast<uint64_t>(target);
+    h *= 1099511628211ULL;
+    return h;
+}
+
 struct Hyp {
     double score;
     int node_id;
@@ -163,6 +190,54 @@ class FastDecoder {
             build_trie_node(word_trie.attr("root"), 0);
         }
         back_nodes_.reserve(8192);
+    }
+
+    int64_t cached_version() const { return cached_version_; }
+
+    void update_personalization(
+        int64_t version,
+        const std::vector<std::tuple<std::string, std::string, double>> &user_words,
+        const std::vector<std::pair<std::string, double>> &ngram_totals,
+        const std::vector<std::tuple<std::string, std::string, double>> &ngram_counts) {
+        const auto &vocab = model_->BaseVocabulary();
+        user_words_.clear();
+        for (const auto &item : user_words) {
+            const std::string &syl_key = std::get<0>(item);
+            UserWordEntry uwe;
+            uwe.word = std::get<1>(item);
+            uwe.bonus = std::get<2>(item);
+            split_utf8_wids(uwe.word, vocab, uwe.wids);
+            if (!uwe.wids.empty()) {
+                user_words_[syl_key].push_back(std::move(uwe));
+            }
+        }
+
+        ngram_totals_.clear();
+        ngram_counts_.clear();
+        std::vector<lm::WordIndex> tmp_wids;
+        for (const auto &kv : ngram_totals) {
+            tmp_wids.clear();
+            split_utf8_wids(kv.first, vocab, tmp_wids);
+            if (tmp_wids.size() <= 2) {
+                uint8_t n = static_cast<uint8_t>(tmp_wids.size());
+                lm::WordIndex w1 = (n >= 1) ? tmp_wids[0] : 0;
+                lm::WordIndex w2 = (n >= 2) ? tmp_wids[1] : 0;
+                ngram_totals_[hash_ngram_ctx(n, w1, w2)] = static_cast<float>(kv.second);
+            }
+        }
+        for (const auto &item : ngram_counts) {
+            tmp_wids.clear();
+            split_utf8_wids(std::get<0>(item), vocab, tmp_wids);
+            if (tmp_wids.size() <= 2) {
+                uint8_t n = static_cast<uint8_t>(tmp_wids.size());
+                lm::WordIndex w1 = (n >= 1) ? tmp_wids[0] : 0;
+                lm::WordIndex w2 = (n >= 2) ? tmp_wids[1] : 0;
+                lm::WordIndex target = vocab.Index(std::get<1>(item));
+                ngram_counts_[hash_ngram_full(n, w1, w2, target)] = static_cast<float>(std::get<2>(item));
+            }
+        }
+        has_user_ngrams_ = !ngram_totals_.empty() && !ngram_counts_.empty();
+        cached_version_ = version;
     }
 
     // Returns (results, matched_end_idx). If matched_end_idx < N, caller appends keys_to_zhuyin(obs[k:]).
@@ -285,8 +360,8 @@ class FastDecoder {
                         for (const auto &c : tc.all) {
                             if (h.score - c.cost < cutoff) continue;
                             alignas(8) uint8_t out_st[kMaxStateBytes];
-                            float lp = score_lm(h.st, c.wid, out_st);
-                            double s = h.score - c.cost + lm_weight_ * static_cast<double>(lp) * kLn10;
+                            double lp_nat = score_blended_lm(h.hist, h.st, c.wid, out_st);
+                            double s = h.score - c.cost + lm_weight_ * lp_nat;
                             if (s > best_end_score_[end]) best_end_score_[end] = s;
                             push_beam(beams_[end], beam_maps_[end], h, c.wid, &c.ch, s, out_st);
                         }
@@ -299,9 +374,10 @@ class FastDecoder {
                         for (const auto &c : tc.core) {
                             if (h.score - c.cost < cutoff) continue;
                             alignas(8) uint8_t out_st[kMaxStateBytes];
-                            float lp = score_lm(h.st, c.wid, out_st);
-                            if (static_cast<double>(lp) > best_lp) best_lp = static_cast<double>(lp);
-                            double s = h.score - c.cost + lm_weight_ * static_cast<double>(lp) * kLn10;
+                            float raw_lp = 0.0f;
+                            double lp_nat = score_blended_lm(h.hist, h.st, c.wid, out_st, &raw_lp);
+                            if (static_cast<double>(raw_lp) > best_lp) best_lp = static_cast<double>(raw_lp);
+                            double s = h.score - c.cost + lm_weight_ * lp_nat;
                             if (s > best_end_score_[end]) best_end_score_[end] = s;
                             push_beam(beams_[end], beam_maps_[end], h, c.wid, &c.ch, s, out_st);
                         }
@@ -316,8 +392,8 @@ class FastDecoder {
                         for (const auto &c : tc.near) {
                             if (h.score - (c.cost + pen) < cutoff_adj) continue;
                             alignas(8) uint8_t out_st[kMaxStateBytes];
-                            float lp = score_lm(h.st, c.wid, out_st);
-                            double s = h.score - (c.cost + pen) + lm_weight_ * static_cast<double>(lp) * kLn10;
+                            double lp_nat = score_blended_lm(h.hist, h.st, c.wid, out_st);
+                            double s = h.score - (c.cost + pen) + lm_weight_ * lp_nat;
                             if (s > best_end_score_[end]) best_end_score_[end] = s;
                             push_beam(beams_[end], beam_maps_[end], h, c.wid, &c.ch, s, out_st);
                         }
@@ -325,8 +401,8 @@ class FastDecoder {
                             for (const auto &c : tc.far) {
                                 if (h.score - (c.cost + pen) < cutoff_adj) continue;
                                 alignas(8) uint8_t out_st[kMaxStateBytes];
-                                float lp = score_lm(h.st, c.wid, out_st);
-                                double s = h.score - (c.cost + pen) + lm_weight_ * static_cast<double>(lp) * kLn10;
+                                double lp_nat = score_blended_lm(h.hist, h.st, c.wid, out_st);
+                                double s = h.score - (c.cost + pen) + lm_weight_ * lp_nat;
                                 if (s > best_end_score_[end]) best_end_score_[end] = s;
                                 push_beam(beams_[end], beam_maps_[end], h, c.wid, &c.ch, s, out_st);
                             }
@@ -354,6 +430,47 @@ class FastDecoder {
                     double s = h.score - wa.channel_cost + word_bonus + lm_weight_ * total_lm_lp * kLn10;
                     if (s > best_end_score_[wa.end]) best_end_score_[wa.end] = s;
                     push_beam_word(beams_[wa.end], beam_maps_[wa.end], h, we->wids, &we->word, s, cur);
+                }
+            }
+
+            // 3. User-learned lexicon & corrections arcs (Sidecar)
+            if (!user_words_.empty()) {
+                int cur_pos = i;
+                int syl_cnt = 0;
+                user_key_buf_.clear();
+                while (cur_pos < N && syl_cnt < 6) {
+                    int b_start = cur_pos;
+                    while (cur_pos < N && is_valid_body_key(obs_ptr[cur_pos])) ++cur_pos;
+                    if (cur_pos == b_start) break;
+                    user_key_buf_.append(obs_ptr + b_start, cur_pos - b_start);
+                    if (cur_pos < N && is_tone_key(obs_ptr[cur_pos])) {
+                        user_key_buf_.push_back(obs_ptr[cur_pos]);
+                        ++cur_pos;
+                    } else {
+                        user_key_buf_.push_back(' ');
+                    }
+                    ++syl_cnt;
+                    if (syl_cnt >= 2) {
+                        auto uit = user_words_.find(user_key_buf_);
+                        if (uit != user_words_.end()) {
+                            for (const auto &uw : uit->second) {
+                                for (int hi : hyp_idx_) {
+                                    const Hyp h = beams_[i][hi];
+                                    alignas(8) uint8_t buf1[kMaxStateBytes], buf2[kMaxStateBytes];
+                                    std::memcpy(buf1, h.st, state_size_);
+                                    uint8_t *cur = buf1, *nxt = buf2;
+                                    double total_lm_lp = 0.0;
+                                    for (lm::WordIndex wid : uw.wids) {
+                                        total_lm_lp += static_cast<double>(score_lm(cur, wid, nxt));
+                                        std::swap(cur, nxt);
+                                    }
+                                    double s = h.score + uw.bonus + lm_weight_ * total_lm_lp * kLn10;
+                                    if (s > best_end_score_[cur_pos]) best_end_score_[cur_pos] = s;
+                                    push_beam_word(beams_[cur_pos], beam_maps_[cur_pos], h, uw.wids, &uw.word, s, cur);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -636,6 +753,51 @@ class FastDecoder {
         return model_->BaseScore(in_st, wid, out_st);
     }
 
+    inline double score_blended_lm(const HistKey &hist, const uint8_t *in_st,
+                                   lm::WordIndex wid, uint8_t *out_st,
+                                   float *out_raw_lp = nullptr) const {
+        float raw_lp = score_lm(in_st, wid, out_st);
+        if (out_raw_lp) *out_raw_lp = raw_lp;
+        double lp_nat = static_cast<double>(raw_lp) * kLn10;
+        if (!has_user_ngrams_) return lp_nat;
+        for (int n = 2; n >= 0; --n) {
+            if (n > static_cast<int>(hist.len)) continue;
+            lm::WordIndex w1 = 0, w2 = 0;
+            if (n == 1) {
+                w1 = hist.ids[hist.len - 1];
+            } else if (n == 2) {
+                w1 = hist.ids[hist.len - 2];
+                w2 = hist.ids[hist.len - 1];
+            }
+            auto tit = ngram_totals_.find(hash_ngram_ctx(static_cast<uint8_t>(n), w1, w2));
+            if (tit != ngram_totals_.end() && tit->second > 0.0f) {
+                auto cit = ngram_counts_.find(hash_ngram_full(static_cast<uint8_t>(n), w1, w2, wid));
+                if (cit != ngram_counts_.end() && cit->second > 0.0f) {
+                    double tot = static_cast<double>(tit->second);
+                    double cnt = static_cast<double>(cit->second);
+                    double p_user = (cnt + 0.1) / (tot + 5.0);
+                    double lam = std::min(0.30, 0.15 + 0.03 * std::min(5.0, tot));
+                    return std::log((1.0 - lam) * std::exp(lp_nat) + lam * p_user);
+                }
+            }
+        }
+        return lp_nat;
+    }
+
+    static void split_utf8_wids(const std::string &w, const lm::base::Vocabulary &vocab,
+                                std::vector<lm::WordIndex> &out) {
+        for (size_t pos = 0; pos < w.size();) {
+            unsigned char c = static_cast<unsigned char>(w[pos]);
+            size_t clen = 1;
+            if ((c & 0x80) == 0) clen = 1;
+            else if ((c & 0xE0) == 0xC0) clen = 2;
+            else if ((c & 0xF0) == 0xE0) clen = 3;
+            else if ((c & 0xF8) == 0xF0) clen = 4;
+            out.push_back(vocab.Index(w.substr(pos, clen)));
+            pos += clen;
+        }
+    }
+
     std::unique_ptr<lm::base::Model> model_;
     const lm::ngram::QuantArrayTrieModel *qmodel_ = nullptr;
     py::object lex_;
@@ -667,6 +829,13 @@ class FastDecoder {
     std::vector<WordArc> word_arcs_;
     std::vector<int> exact_word_ends_;
     std::vector<double> best_end_score_;
+
+    int64_t cached_version_ = -1;
+    bool has_user_ngrams_ = false;
+    std::unordered_map<std::string, std::vector<UserWordEntry>> user_words_;
+    std::unordered_map<uint64_t, float> ngram_totals_;
+    std::unordered_map<uint64_t, float> ngram_counts_;
+    std::string user_key_buf_;
 };
 
 PYBIND11_MODULE(fast_decoder, m) {
@@ -688,6 +857,9 @@ PYBIND11_MODULE(fast_decoder, m) {
              py::arg("t2_pen") = 0.0,
              py::arg("t3_pen") = 1.5,
              py::arg("skip_t3_far") = true)
+        .def("cached_version", &FastDecoder::cached_version)
+        .def("update_personalization", &FastDecoder::update_personalization,
+             py::arg("version"), py::arg("user_words"), py::arg("ngram_totals"), py::arg("ngram_counts"))
         .def("decode_all_with_fallback", &FastDecoder::decode_all_with_fallback,
              py::arg("ctx"), py::arg("obs"), py::arg("fuzzy_penalty") = 0.0);
 }

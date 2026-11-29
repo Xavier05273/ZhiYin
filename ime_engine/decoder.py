@@ -146,18 +146,10 @@ class Decoder:
         if N == 0:
             return []
 
-        use_fast = (
-            self._fast is not None
-            and (
-                self.sidecar is None
-                or (
-                    not self.sidecar.user_lexicon
-                    and not self.sidecar.corrections_lexicon
-                    and not self.sidecar.ngrams
-                )
-            )
-        )
-        if use_fast:
+        if self._fast is not None:
+            if self.sidecar is not None and self._fast.cached_version() != self.sidecar.version:
+                ver, u_words, ng_tot, ng_cnt = self.sidecar.export_for_fast_decoder()
+                self._fast.update_personalization(ver, u_words, ng_tot, ng_cnt)
             results, matched_k = self._fast.decode_all_with_fallback(ctx, obs, 0.0)
             if matched_k == 0:
                 return []

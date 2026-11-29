@@ -54,6 +54,7 @@ class PersonalizationSidecar:
         # Session adaptive gating stats (in-memory only, resets to 3.5 on restart)
         self.override_window = deque(maxlen=200)
         self.current_theta = 3.5
+        self.version = 0
 
         self._write_q = queue.Queue()
         self._init_db()
@@ -148,6 +149,7 @@ class PersonalizationSidecar:
                     for ctx, ch, cnt in conn.execute("SELECT context, target_char, count FROM user_ngrams"):
                         self.ngrams[ctx][ch] = cnt
                         self.ctx_totals[ctx] += cnt
+                    self.version += 1
 
     def _db_writer_loop(self):
         while True:
@@ -224,6 +226,40 @@ class PersonalizationSidecar:
         with self.lock:
             return self.current_theta
 
+    def export_for_fast_decoder(self):
+        """Snapshot user lexicon, corrections, and n-grams under a single lock for C++ FastDecoder sync."""
+        with self.lock:
+            merged_words = {}  # (syl_key_str, word) -> bonus
+            for syl_tuple, bucket in self.user_lexicon.items():
+                if not bucket:
+                    continue
+                syl_key = "".join(f"{b}{t}" for b, t in syl_tuple)
+                for w, freq in bucket.items():
+                    if freq >= 2 and w not in self.blocked_words:
+                        bonus = 1.5 + min(4.0, math.log1p(freq))
+                        k = (syl_key, w)
+                        if k not in merged_words or bonus > merged_words[k]:
+                            merged_words[k] = bonus
+            for syl_tuple, bucket in self.corrections_lexicon.items():
+                if not bucket:
+                    continue
+                syl_key = "".join(f"{b}{t}" for b, t in syl_tuple)
+                for w, bonus in bucket.items():
+                    if w not in self.blocked_words:
+                        b_val = float(bonus)
+                        k = (syl_key, w)
+                        if k not in merged_words or b_val > merged_words[k]:
+                            merged_words[k] = b_val
+            user_words = [(sk, w, b) for (sk, w), b in merged_words.items()]
+            ngram_totals = [(ctx, float(tot)) for ctx, tot in self.ctx_totals.items() if tot > 0.0]
+            ngram_counts = [
+                (ctx, ch, float(cnt))
+                for ctx, ch_map in self.ngrams.items()
+                for ch, cnt in ch_map.items()
+                if cnt > 0.0
+            ]
+            return self.version, user_words, ngram_totals, ngram_counts
+
     def _update_theta(self, was_override: bool):
         self.override_window.append(1 if was_override else 0)
         if len(self.override_window) >= 20:
@@ -285,5 +321,7 @@ class PersonalizationSidecar:
                     """,
                     (text, zseq, inc, now, inc),
                 ))
+
+            self.version += 1
 
         self._enqueue(ops)
