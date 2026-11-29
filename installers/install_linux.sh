@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZhiYin (AI 智慧注音輸入法) - Linux 一鍵安裝腳本
+# ZhiYin - Linux 一鍵安裝腳本
 # 支援本地專案目錄執行，或獨立下載後一鍵執行。
 set -euo pipefail
 
@@ -20,7 +20,7 @@ for arg in "$@"; do
         --systemd) INSTALL_SYSTEMD=1 ;;
         -h|--help)
             cat <<'EOF'
-ZhiYin (AI 智慧注音輸入法) Linux 一鍵安裝腳本
+ZhiYin Linux 一鍵安裝腳本
 
 用法: bash install_linux.sh [選項]
   --skip-deps     略過系統套件 (apt/dnf/pacman) 自動安裝
@@ -35,7 +35,7 @@ EOF
 done
 
 echo "=================================================="
-echo "  AI 智慧注音輸入法 (ZhiYin / Neural Bopomofo)"
+echo "  ZhiYin"
 echo "  Linux 一鍵安裝程式"
 echo "=================================================="
 echo ""

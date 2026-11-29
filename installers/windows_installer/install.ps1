@@ -20,7 +20,7 @@ if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Adm
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PkgRoot = Split-Path -Parent $ScriptDir
+$PkgRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $PluginSrc = Join-Path $PkgRoot "pime_plugin"
 
 $IsWslPath = $PkgRoot -match '^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\(.*)$'
@@ -139,7 +139,7 @@ if (Test-Path $Launcher) {
 }
 
 Write-Host ""
-Write-Host "Installation complete! Press Win + Space and select 'AI 智慧注音 (Neural Bopomofo)'." -ForegroundColor Green
+Write-Host "Installation complete! Press Win + Space and select 'ZhiYin'." -ForegroundColor Green
 if (-not $NoPause) {
     Read-Host "Press Enter to exit"
 }

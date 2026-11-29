@@ -12,33 +12,35 @@
 - `ime_engine/`：推論核心（大千鍵位、台灣教育部字音白名單詞庫、C++ / Python KenLM 解碼器、NumPy + ONNX INT8 重排器、TCP 常駐伺服器）
 - `models/`：詞庫與模型檔案（`lexicon.pkl`、`word_trie.pkl`、`tokenizer.json` 已附帶；大型權重 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 託管於 [Hugging Face](https://huggingface.co/datasets/Ada0220/ZhiYin)）
 - `pime_plugin/`：Windows PIME 系統輸入法外掛
-- `windows_installer/`：Windows 一鍵安裝執行檔 (`setup.exe`)、安裝 / 解除安裝腳本 (`install.ps1` / `uninstall.ps1`)
-- `installers/`：Linux (`install_linux.sh`) 與 macOS (`install_macos.command`) 一鍵安裝腳本
+- `installers/`：三平台一鍵安裝程式（`windows_installer/setup.exe`、`install_linux.sh`、`install_macos.command`）
+- `packaging/`：三平台發行打包腳本（`build_release.py`、Inno Setup、macOS `.pkg`、Linux `Makefile`）
 - `scripts/`：各平台環境建置、模型下載 (`download_models.py`)、背景服務啟動 (`start_daemon.sh` / `start_daemon.ps1`)、CLI 測試 (`cli_test.py`)
 
-## Build
+## 一鍵安裝
 
-### 1.建置 Python 環境
+可直接前往 [GitHub Releases](https://github.com/Xavier05273/ZhiYin/releases) 下載對應平台檔案：
+
+- **Windows**：下載 `setup.exe` 雙擊執行（或下載 `ZhiYin-v*-win64-portable.zip` 解壓後執行 `installers\windows_installer\setup.exe`）。安裝完成後按 **`Win + Space`** 切換至 **ZhiYin** 即可使用（若要強制使用 WSL2 模式可執行 `setup.exe --wsl`）。
+- **Linux**：下載 `ZhiYin-v*-linux-x86_64.tar.gz` 解壓後執行 `bash install.sh`（可加 `--systemd` 建立開機自啟服務）。
+- **macOS**：下載 `ZhiYin-v*-macos-arm64.tar.gz` 解壓後雙擊 `install_macos.command` 或執行 `bash install.sh`（可加 `--launchagent` 建立登入自啟）。
+
+## 從原始碼安裝 / 打包（開發者）
 
 ```bash
 git clone https://github.com/Xavier05273/ZhiYin.git
 cd ZhiYin
-bash scripts/setup_wsl.sh
+
+# 依平台建置 .venv 與下載模型權重 (Hugging Face: Ada0220/ZhiYin)
+bash scripts/setup_wsl.sh       # WSL2 (搭配 .venv/bin/python scripts/download_models.py)
+# bash scripts/setup_linux.sh   # Linux
+# bash scripts/setup_macos.sh   # macOS
+# .\scripts\setup_windows.ps1   # Windows
 ```
 
-### 2. 下載模型權重
-
-由於 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 超過或接近 GitHub 單檔限制，已託管於 [Ada0220/ZhiYin](https://huggingface.co/datasets/Ada0220/ZhiYin)，可直接執行：
-
-```bash
-.venv/bin/python scripts/download_models.py
-```
-
-### 3. 在 Windows 註冊輸入法
-
-1. 在 Windows 檔案總管開啟專案內的 `windows_installer\`（例如 `\\wsl.localhost\Ubuntu-24.04\home\<user>\neural_bopomofo_ime\windows_installer\`）。
-2. 雙擊 **`install.bat`**（會自動請求系統管理員權限，若未安裝 PIME 1.3.0 會自動下載安裝，並寫入 WSL 路徑設定與啟動推論伺服器）。
-3. 安裝完成後按 **`Win + Space`** 切換至 **「AI 智慧注音 (Neural Bopomofo)」** 即可使用。
+- **Windows 註冊輸入法**：執行 `installers\windows_installer\setup.exe`（或 `install.bat`）。
+- **重新打包三平台發行檔**：
+  - 產生 `dist/` 壓縮包：`python packaging/build_release.py`
+  - 重新編譯 Windows `setup.exe`：`powershell -ExecutionPolicy Bypass -File installers\windows_installer\build_setup.ps1`
 
 ## 測試推論引擎
 

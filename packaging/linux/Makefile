@@ -1,4 +1,4 @@
-# Makefile for ZhiYin (AI 智慧注音輸入法) Linux installation
+# Makefile for ZhiYin Linux installation
 # Usage:
 #   make install                  # installs to $(HOME)/.local/share/ZhiYin
 #   sudo make install PREFIX=/usr/local

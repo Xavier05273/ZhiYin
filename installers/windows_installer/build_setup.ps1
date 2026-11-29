@@ -1,8 +1,8 @@
-# Compile windows_installer\setup.exe from setup_src\Program.cs using built-in .NET Framework csc.exe
+# Compile installers\windows_installer\setup.exe from setup_src\Program.cs using built-in .NET Framework csc.exe
 $ErrorActionPreference = "Stop"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PkgRoot = Split-Path -Parent $ScriptDir
+$PkgRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $SrcFile = Join-Path $ScriptDir "setup_src\Program.cs"
 $IconFile = Join-Path $PkgRoot "pime_plugin\icon.ico"
 $OutExe = Join-Path $ScriptDir "setup.exe"

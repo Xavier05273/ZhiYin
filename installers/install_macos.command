@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ZhiYin (AI 智慧注音輸入法) - macOS 一鍵安裝腳本 (.command 可直接於 Finder 雙擊執行)
+# ZhiYin - macOS 一鍵安裝腳本 (.command 可直接於 Finder 雙擊執行)
 set -euo pipefail
 
 REPO_URL="${ZHIYIN_REPO_URL:-https://github.com/Xavier05273/ZhiYin.git}"
@@ -17,7 +17,7 @@ for arg in "$@"; do
         --launchagent) INSTALL_LAUNCHAGENT=1 ;;
         -h|--help)
             cat <<'EOF'
-ZhiYin (AI 智慧注音輸入法) macOS 一鍵安裝腳本
+ZhiYin macOS 一鍵安裝腳本
 
 用法: bash install_macos.command [選項] (或於 Finder 直接雙擊執行)
   --skip-models   略過模型權重下載
@@ -31,7 +31,7 @@ EOF
 done
 
 echo "=================================================="
-echo "  AI 智慧注音輸入法 (ZhiYin / Neural Bopomofo)"
+echo "  ZhiYin"
 echo "  macOS 一鍵安裝程式"
 echo "=================================================="
 echo ""

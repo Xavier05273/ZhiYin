@@ -1,8 +1,8 @@
-; Inno Setup script for ZhiYin (AI 智慧注音輸入法)
+; Inno Setup script for ZhiYin
 ; Build with: iscc.exe packaging\windows\ZhiYin.iss
 ; Produces: dist\ZhiYin-win64-setup.exe
 
-#define MyAppName "AI 智慧注音 (ZhiYin)"
+#define MyAppName "ZhiYin"
 #define MyAppVersion "1.0.0"
 #define MyAppPublisher "ZhiYin"
 #define MyAppURL "https://github.com/Xavier05273/ZhiYin"
@@ -39,12 +39,12 @@ Source: "{#RepoRoot}\ime_engine\*"; DestDir: "{app}\ime_engine"; Excludes: "__py
 Source: "{#RepoRoot}\pime_plugin\*"; DestDir: "{app}\pime_plugin"; Excludes: "__pycache__,*.pyc,daemon_config.json"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\models\*"; DestDir: "{app}\models"; Excludes: "user_memory.db*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#RepoRoot}\scripts\*"; DestDir: "{app}\scripts"; Excludes: "__pycache__,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#RepoRoot}\windows_installer\install.ps1"; DestDir: "{app}\windows_installer"; Flags: ignoreversion
-Source: "{#RepoRoot}\windows_installer\install.bat"; DestDir: "{app}\windows_installer"; Flags: ignoreversion
-Source: "{#RepoRoot}\windows_installer\uninstall.ps1"; DestDir: "{app}\windows_installer"; Flags: ignoreversion
+Source: "{#RepoRoot}\installers\windows_installer\install.ps1"; DestDir: "{app}\installers\windows_installer"; Flags: ignoreversion
+Source: "{#RepoRoot}\installers\windows_installer\install.bat"; DestDir: "{app}\installers\windows_installer"; Flags: ignoreversion
+Source: "{#RepoRoot}\installers\windows_installer\uninstall.ps1"; DestDir: "{app}\installers\windows_installer"; Flags: ignoreversion
 
 [Run]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows_installer\install.ps1"" -NoPause"; StatusMsg: "正在設定 Python 環境、下載模型並註冊 PIME 輸入法..."; Flags: runhidden waituntilterminated
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installers\windows_installer\install.ps1"" -NoPause"; StatusMsg: "正在設定 Python 環境、下載模型並註冊 PIME 輸入法..."; Flags: runhidden waituntilterminated
 
 [UninstallRun]
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\windows_installer\uninstall.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "ZhiYinUninstall"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\installers\windows_installer\uninstall.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "ZhiYinUninstall"

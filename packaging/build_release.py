@@ -54,7 +54,7 @@ def build_windows_zip(dist_dir: Path, version: str, include_large_models: bool) 
     root_name = f"ZhiYin-v{version}-win64-portable"
     files = collect_common_files(include_large_models)
 
-    for sub in ["pime_plugin", "windows_installer"]:
+    for sub in ["pime_plugin", "installers/windows_installer"]:
         sub_dir = PKG_ROOT / sub
         if sub_dir.is_dir():
             for p in sorted(sub_dir.rglob("*")):

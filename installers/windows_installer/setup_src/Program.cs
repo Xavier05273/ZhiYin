@@ -15,7 +15,7 @@ namespace ZhiYinSetup
         static int Main(string[] args)
         {
             Console.OutputEncoding = Encoding.UTF8;
-            Console.Title = "AI 智慧注音 (ZhiYin) 安裝程式";
+            Console.Title = "ZhiYin 安裝程式";
 
             bool useWsl = false;
             bool noPause = false;
@@ -68,7 +68,7 @@ namespace ZhiYinSetup
             }
 
             Console.WriteLine("==================================================");
-            Console.WriteLine("  AI 智慧注音輸入法 (ZhiYin / Neural Bopomofo)");
+            Console.WriteLine("  ZhiYin");
             Console.WriteLine("  Windows 一鍵安裝程式");
             Console.WriteLine("==================================================");
             Console.WriteLine();
@@ -84,7 +84,11 @@ namespace ZhiYinSetup
                         "ZhiYin"
                     );
                     DownloadAndExtractRepo(targetDir);
-                    installPs1 = Path.Combine(targetDir, "windows_installer", "install.ps1");
+                    installPs1 = Path.Combine(targetDir, "installers", "windows_installer", "install.ps1");
+                    if (!File.Exists(installPs1))
+                    {
+                        installPs1 = Path.Combine(targetDir, "windows_installer", "install.ps1");
+                    }
                     if (!File.Exists(installPs1))
                     {
                         throw new FileNotFoundException("下載後找不到安裝腳本: " + installPs1);
@@ -126,11 +130,16 @@ namespace ZhiYinSetup
         private static string FindLocalInstallScript()
         {
             string exeDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string parentDir = Directory.GetParent(exeDir) != null ? Directory.GetParent(exeDir).FullName : exeDir;
+            string grandParentDir = Directory.GetParent(parentDir) != null ? Directory.GetParent(parentDir).FullName : parentDir;
             string[] candidates = new[]
             {
                 Path.Combine(exeDir, "install.ps1"),
+                Path.Combine(exeDir, "installers", "windows_installer", "install.ps1"),
                 Path.Combine(exeDir, "windows_installer", "install.ps1"),
-                Path.Combine(Directory.GetParent(exeDir) != null ? Directory.GetParent(exeDir).FullName : exeDir, "windows_installer", "install.ps1")
+                Path.Combine(parentDir, "installers", "windows_installer", "install.ps1"),
+                Path.Combine(parentDir, "windows_installer", "install.ps1"),
+                Path.Combine(grandParentDir, "installers", "windows_installer", "install.ps1")
             };
             foreach (string c in candidates)
             {
@@ -218,7 +227,7 @@ namespace ZhiYinSetup
 
         private static void PrintHelp()
         {
-            Console.WriteLine("ZhiYin (AI 智慧注音輸入法) Windows 安裝程式");
+            Console.WriteLine("ZhiYin Windows 安裝程式");
             Console.WriteLine("用法: setup.exe [選項]");
             Console.WriteLine("  --wsl             強制使用 WSL2 模式執行推論伺服器");
             Console.WriteLine("  --distro <name>   指定 WSL2 發行版名稱 (例如 Ubuntu-24.04)");
