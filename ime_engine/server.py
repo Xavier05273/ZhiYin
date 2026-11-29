@@ -24,7 +24,10 @@ from ime_engine.personalization import PersonalizationSidecar
 from ime_engine.reranker import RerankerEngine
 
 MODELS_DIR = os.path.join(PKG_ROOT, "models")
-HOST = "0.0.0.0"
+HOST = os.environ.get(
+    "NEURAL_IME_HOST",
+    "127.0.0.1" if (os.name == "nt" or sys.platform == "darwin") else "0.0.0.0",
+)
 PORT = 18493
 TOTAL_BUDGET_SEC = 0.028  # 28ms budget so total TCP round-trip stays <= 30ms
 

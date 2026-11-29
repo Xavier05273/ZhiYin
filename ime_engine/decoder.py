@@ -148,7 +148,14 @@ class Decoder:
 
         use_fast = (
             self._fast is not None
-            and (self.sidecar is None or (not self.sidecar.user_lexicon and not self.sidecar.ngrams))
+            and (
+                self.sidecar is None
+                or (
+                    not self.sidecar.user_lexicon
+                    and not self.sidecar.corrections_lexicon
+                    and not self.sidecar.ngrams
+                )
+            )
         )
         if use_fast:
             results, matched_k = self._fast.decode_all_with_fallback(ctx, obs, 0.0)
@@ -223,8 +230,8 @@ class Decoder:
                         if old is None or s > old[0]:
                             tgt[h2] = (s, text + word, cur_st)
 
-            # 3. User-learned lexicon arcs (Sidecar)
-            if self.sidecar is not None and self.sidecar.user_lexicon:
+            # 3. User-learned lexicon & corrections.pkl arcs (Sidecar)
+            if self.sidecar is not None and (self.sidecar.user_lexicon or self.sidecar.corrections_lexicon):
                 # Parse exact syllable boundaries starting at i
                 cur_pos = i
                 syl_acc = []

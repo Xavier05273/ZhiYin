@@ -9,6 +9,7 @@ Modules:
 from collections import defaultdict, deque
 import math
 import os
+import pickle
 import queue
 import sqlite3
 import threading
@@ -34,13 +35,18 @@ def _split_syl_keys(keys: str):
 
 
 class PersonalizationSidecar:
-    def __init__(self, db_path: str):
+    def __init__(self, db_path: str, corrections_path: str = None):
         self.db_path = db_path
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        if corrections_path is None:
+            corrections_path = os.path.join(os.path.dirname(db_path), "corrections.pkl")
+        self.corrections_path = corrections_path
         self.lock = threading.RLock()
 
         # In-memory caches
         self.user_lexicon = defaultdict(dict)  # tuple((body, tone), ...) -> {word: freq}
+        self.corrections_lexicon = {}  # tuple((body, tone), ...) -> {word: bonus}
+        self.blocked_words = set()
         self.ngrams = defaultdict(lambda: defaultdict(float))  # ctx_str -> {target_ch: count}
         self.ctx_totals = defaultdict(float)  # ctx_str -> total_count
         self.key_confusion = {}  # (typed_key, intended_key) -> [error_ema, sample_count]
@@ -52,10 +58,23 @@ class PersonalizationSidecar:
         self._write_q = queue.Queue()
         self._init_db()
         self._load_all()
+        self._load_corrections()
         self._maybe_daily_decay()
 
         self._writer_thread = threading.Thread(target=self._db_writer_loop, daemon=True)
         self._writer_thread.start()
+
+    def _load_corrections(self):
+        if not self.corrections_path or not os.path.exists(self.corrections_path):
+            return
+        try:
+            with open(self.corrections_path, "rb") as f:
+                data = pickle.load(f)
+            if isinstance(data, dict):
+                self.corrections_lexicon = dict(data.get("lexicon", {}))
+                self.blocked_words = set(data.get("blocked", set()))
+        except Exception:
+            pass
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path, timeout=5.0)
@@ -150,12 +169,20 @@ class PersonalizationSidecar:
     # ---- Module 1: User Lexicon & N-gram Cache LM ----
 
     def lookup_user_words(self, syl_tuple):
-        """Return [(word, bonus_score)] for exact user_lexicon match (freq >= 2)."""
+        """Return [(word, bonus_score)] from user_lexicon (freq >= 2) and corrections.pkl."""
         with self.lock:
+            merged = {}
             bucket = self.user_lexicon.get(syl_tuple)
-            if not bucket:
-                return []
-            return [(w, 1.5 + min(4.0, math.log1p(freq))) for w, freq in bucket.items() if freq >= 2]
+            if bucket:
+                for w, freq in bucket.items():
+                    if freq >= 2 and w not in self.blocked_words:
+                        merged[w] = 1.5 + min(4.0, math.log1p(freq))
+            corr_bucket = self.corrections_lexicon.get(syl_tuple)
+            if corr_bucket:
+                for w, bonus in corr_bucket.items():
+                    if w not in self.blocked_words:
+                        merged[w] = max(merged.get(w, float("-inf")), float(bonus))
+            return list(merged.items())
 
     def user_lm_prob(self, hist_tuple, ch: str):
         """Return (prob, lambda_weight) if user_ngrams has context/char signal, else (None, 0.0)."""

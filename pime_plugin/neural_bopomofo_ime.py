@@ -177,6 +177,37 @@ class DaemonClient:
             return
         self._last_launch_try = now
         cfg = self._load_daemon_config()
+
+        windows_python = cfg.get("windows_python", "").strip()
+        server_path = cfg.get("server_path", "").strip()
+        if cfg.get("mode") == "windows" or (windows_python and server_path):
+            if not (windows_python and server_path and os.path.exists(windows_python) and os.path.exists(server_path)):
+                return
+            log_path = cfg.get("log_path", "").strip()
+            log_file = None
+            try:
+                if log_path:
+                    os.makedirs(os.path.dirname(log_path), exist_ok=True)
+                    log_file = open(log_path, "a", encoding="utf-8")
+                subprocess.Popen(
+                    [windows_python, server_path],
+                    cwd=os.path.dirname(os.path.dirname(server_path)),
+                    creationflags=0x08000000 | 0x00000008,  # CREATE_NO_WINDOW | DETACHED_PROCESS
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file if log_file else subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT if log_file else subprocess.DEVNULL,
+                    close_fds=True,
+                )
+            except Exception:
+                pass
+            finally:
+                if log_file is not None:
+                    try:
+                        log_file.close()
+                    except Exception:
+                        pass
+            return
+
         distro = cfg.get("wsl_distro", "").strip()
         script_path = cfg.get("start_daemon_path", "").strip()
 

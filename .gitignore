@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+*.pyd
 .venv/
 venv/
 
@@ -10,8 +11,9 @@ venv/
 models/*.bin
 models/*.onnx
 
-# Personal user memory database
+# Personal user memory database & corrections
 models/user_memory.db*
+models/corrections.pkl
 
 # Generated local config
 pime_plugin/daemon_config.json

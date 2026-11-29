@@ -1,6 +1,8 @@
 ﻿# Neural Bopomofo IME Windows Installer (PIME)
 param(
-    [string]$WslDistro = ""
+    [string]$WslDistro = "",
+    [switch]$UseWsl,
+    [switch]$NoPause
 )
 
 $ErrorActionPreference = "Stop"
@@ -10,9 +12,9 @@ $currentPrincipal = New-Object Security.Principal.WindowsPrincipal([Security.Pri
 if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host "Requesting Administrator privileges..." -ForegroundColor Yellow
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
-    if ($WslDistro) {
-        $argList += " -WslDistro `"$WslDistro`""
-    }
+    if ($WslDistro) { $argList += " -WslDistro `"$WslDistro`"" }
+    if ($UseWsl) { $argList += " -UseWsl" }
+    if ($NoPause) { $argList += " -NoPause" }
     Start-Process powershell.exe -ArgumentList $argList -Verb RunAs -Wait
     exit $LASTEXITCODE
 }
@@ -21,20 +23,34 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PkgRoot = Split-Path -Parent $ScriptDir
 $PluginSrc = Join-Path $PkgRoot "pime_plugin"
 
-# Resolve WSL distro and Linux path to start_daemon.sh
-$LinuxPkgRoot = $null
-if ($PkgRoot -match '^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\(.*)$') {
-    if (-not $WslDistro) {
-        $WslDistro = $Matches[1]
+$IsWslPath = $PkgRoot -match '^\\\\wsl(?:\.localhost|\$)\\([^\\]+)\\(.*)$'
+$RunInWsl = $UseWsl -or $IsWslPath
+
+if ($RunInWsl) {
+    $LinuxPkgRoot = $null
+    if ($IsWslPath) {
+        if (-not $WslDistro) { $WslDistro = $Matches[1] }
+        $LinuxPkgRoot = "/" + ($Matches[2] -replace '\\', '/')
+    } else {
+        $wslArgs = @()
+        if ($WslDistro) { $wslArgs += @("-d", $WslDistro) }
+        $wslArgs += @("--", "wslpath", "-u", $PkgRoot)
+        $LinuxPkgRoot = (& wsl.exe @wslArgs).Trim()
     }
-    $LinuxPkgRoot = "/" + ($Matches[2] -replace '\\', '/')
+    $StartDaemonLinux = "$LinuxPkgRoot/scripts/start_daemon.sh"
 } else {
-    $wslArgs = @()
-    if ($WslDistro) { $wslArgs += @("-d", $WslDistro) }
-    $wslArgs += @("--", "wslpath", "-u", $PkgRoot)
-    $LinuxPkgRoot = (& wsl.exe @wslArgs).Trim()
+    $VenvPythonW = Join-Path $PkgRoot ".venv\Scripts\pythonw.exe"
+    $VenvPython = Join-Path $PkgRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path $VenvPython)) {
+        Write-Host "[0/4] Setting up Windows Python environment..." -ForegroundColor Cyan
+        & (Join-Path $PkgRoot "scripts\setup_windows.ps1")
+    }
+    if (-not (Test-Path $VenvPythonW)) {
+        $VenvPythonW = $VenvPython
+    }
+    $ServerPy = Join-Path $PkgRoot "ime_engine\server.py"
+    $LogPath = Join-Path $env:TEMP "neural_bopomofo_ime.log"
 }
-$StartDaemonLinux = "$LinuxPkgRoot/scripts/start_daemon.sh"
 
 # 1. Locate or install PIME
 $PimeDir = $null
@@ -65,9 +81,13 @@ if (-not $PimeDir) {
     Write-Host "[1/4] Found existing PIME at $PimeDir" -ForegroundColor Green
 }
 
-# 2. Stop PIME processes if running
+# 2. Stop PIME processes (and any existing Windows IME server)
 Write-Host "[2/4] Stopping PIME background processes..." -ForegroundColor Cyan
 Get-Process -Name "PIMELauncher" -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not $RunInWsl) {
+    Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%ime_engine%server.py%'" -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
 
 # 3. Copy plugin files and write daemon_config.json
 $TargetPluginDir = Join-Path $PimeDir "python\input_methods\neural_bopomofo"
@@ -75,10 +95,20 @@ Write-Host "[3/4] Installing plugin to $TargetPluginDir..." -ForegroundColor Cya
 New-Item -ItemType Directory -Force -Path $TargetPluginDir | Out-Null
 Copy-Item -Path (Join-Path $PluginSrc "*") -Destination $TargetPluginDir -Recurse -Force
 
-$DaemonCfg = @{
-    wsl_distro = $WslDistro
-    start_daemon_path = $StartDaemonLinux
-} | ConvertTo-Json
+if ($RunInWsl) {
+    $DaemonCfg = @{
+        mode = "wsl"
+        wsl_distro = $WslDistro
+        start_daemon_path = $StartDaemonLinux
+    } | ConvertTo-Json
+} else {
+    $DaemonCfg = @{
+        mode = "windows"
+        windows_python = $VenvPythonW
+        server_path = $ServerPy
+        log_path = $LogPath
+    } | ConvertTo-Json
+}
 [System.IO.File]::WriteAllText((Join-Path $TargetPluginDir "daemon_config.json"), $DaemonCfg, [System.Text.UTF8Encoding]::new($false))
 
 # 4. Register PIME TSF DLLs so Windows recognizes the new IME profile
@@ -90,12 +120,17 @@ foreach ($arch in @("x86", "x64")) {
     }
 }
 
-# 5. Warm up WSL2 inference daemon & start PIMELauncher
-Write-Host "Starting WSL2 Neural Bopomofo inference daemon ($StartDaemonLinux)..." -ForegroundColor Cyan
-if ($WslDistro) {
-    wsl.exe -d $WslDistro -- $StartDaemonLinux
+# 5. Warm up inference daemon & start PIMELauncher
+if ($RunInWsl) {
+    Write-Host "Starting WSL2 Neural Bopomofo inference daemon ($StartDaemonLinux)..." -ForegroundColor Cyan
+    if ($WslDistro) {
+        wsl.exe -d $WslDistro -- $StartDaemonLinux
+    } else {
+        wsl.exe -- $StartDaemonLinux
+    }
 } else {
-    wsl.exe -- $StartDaemonLinux
+    Write-Host "Starting native Windows Neural Bopomofo inference daemon..." -ForegroundColor Cyan
+    & (Join-Path $PkgRoot "scripts\start_daemon.ps1")
 }
 
 $Launcher = Join-Path $PimeDir "PIMELauncher.exe"
@@ -105,4 +140,6 @@ if (Test-Path $Launcher) {
 
 Write-Host ""
 Write-Host "Installation complete! Press Win + Space and select 'AI 智慧注音 (Neural Bopomofo)'." -ForegroundColor Green
-Read-Host "Press Enter to exit"
+if (-not $NoPause) {
+    Read-Host "Press Enter to exit"
+}
