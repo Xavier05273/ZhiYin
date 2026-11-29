@@ -14,10 +14,19 @@
 - `ime_engine/`：推論核心（大千鍵位、台灣教育部字音白名單詞庫、C++ / Python KenLM 解碼器、NumPy + ONNX INT8 重排器、TCP 常駐伺服器）
 - `models/`：詞庫與模型檔案（`lexicon.pkl`、`word_trie.pkl`、`tokenizer.json` 已附帶；大型權重 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 託管於 [Hugging Face](https://huggingface.co/datasets/Ada0220/ZhiYin)）
 - `pime_plugin/`：Windows PIME 系統輸入法外掛
-- `windows_installer/`：Windows 一鍵安裝 / 解除安裝腳本
-- `scripts/`：WSL2 環境建置 (`setup_wsl.sh`)、模型下載 (`download_models.py`)、背景服務啟動 (`start_daemon.sh`)、CLI 測試 (`cli_test.py`)
+- `windows_installer/`：Windows 一鍵安裝執行檔 (`setup.exe`)、安裝 / 解除安裝腳本 (`install.ps1` / `uninstall.ps1`)
+- `installers/`：Linux (`install_linux.sh`) 與 macOS (`install_macos.command`) 一鍵安裝腳本
+- `scripts/`：各平台環境建置、模型下載 (`download_models.py`)、背景服務啟動 (`start_daemon.sh` / `start_daemon.ps1`)、CLI 測試 (`cli_test.py`)
 
-## 安裝步驟
+## 一鍵安裝 (Quick Install)
+
+- **Windows**：直接雙擊執行 [`windows_installer/setup.exe`](windows_installer/setup.exe)（支援在本地專案目錄執行，或單獨下載後自動從 GitHub 取得檔案；會自動請求管理員權限、建置環境、下載模型、安裝 PIME 並註冊輸入法；若要強制使用 WSL2 模式可執行 `setup.exe --wsl`）。
+- **Linux**：執行 `bash installers/install_linux.sh`（支援自動安裝系統編譯相依套件、建置 `.venv`、下載模型與啟動推論伺服器；可加 `--systemd` 建立開機自啟使用者服務）。
+- **macOS**：於 Finder 直接雙擊 [`installers/install_macos.command`](installers/install_macos.command) 或在終端機執行 `bash installers/install_macos.command`（可加 `--launchagent` 建立登入自動啟動）。
+
+> 註：PIME 系統輸入法外掛僅支援 Windows（`Win + Space` 切換使用）；Linux 與 macOS 上會自動建置推論引擎並啟動本地 TCP 推論伺服器 (`127.0.0.1:18493`) 與 CLI 測試環境。
+
+## 手動安裝步驟 (WSL2 + Windows)
 
 ### 1. 在 WSL2 中建置 Python 環境
 

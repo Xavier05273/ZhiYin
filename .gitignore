@@ -22,3 +22,4 @@ pime_plugin/daemon_config.json
 Thumbs.db
 *.log
 *.pid
+dist/
