@@ -50,6 +50,8 @@ bash scripts/setup_wsl.sh       # WSL2 (搭配 .venv/bin/python scripts/download
 .venv/bin/python scripts/cli_test.py --interactive
 ```
 
-## License
+## License & 資料來源
 
-**LGPL-3.0**
+- **程式碼授權**：**LGPL-3.0**（詳見 [LICENSE](LICENSE)）
+- **字音與詞彙資料來源**：採用國家教育研究院《臺灣華語文語料庫與能力基準整合應用系統》(COCT) 之《漢字表》、《TBCL華語文詞表》與《通用詞頻表》等資料，依 **CC BY（姓名標示）** 授權條款使用，來源：[https://coct.naer.edu.tw/page.jsp?ID=41](https://coct.naer.edu.tw/page.jsp?ID=41)
+
