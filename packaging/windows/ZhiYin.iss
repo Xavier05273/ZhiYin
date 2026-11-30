@@ -1,9 +1,15 @@
 ; Inno Setup script for ZhiYin
-; Build with: iscc.exe packaging\windows\ZhiYin.iss
-; Produces: dist\ZhiYin-win64-setup.exe
+; Build x64:   iscc.exe /DArch=x64 /DMyAppVersion=1.0.0 packaging\windows\ZhiYin.iss
+; Build arm64: iscc.exe /DArch=arm64 /DMyAppVersion=1.0.0 packaging\windows\ZhiYin.iss
+; Produces: dist\ZhiYin-v<ver>-win-<arch>-setup.exe
 
 #define MyAppName "ZhiYin"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
 #define MyAppPublisher "ZhiYin"
 #define MyAppURL "https://github.com/Xavier05273/ZhiYin"
 #define RepoRoot "..\.."
@@ -20,13 +26,18 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 PrivilegesRequired=admin
 OutputDir={#RepoRoot}\dist
-OutputBaseFilename=ZhiYin-win64-setup
+OutputBaseFilename=ZhiYin-v{#MyAppVersion}-win-{#Arch}-setup
 SetupIconFile={#RepoRoot}\pime_plugin\icon.ico
 Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#else
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

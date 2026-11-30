@@ -216,6 +216,7 @@ class Lexicon:
             lex.by_len[len(b)].append(b)
         lex.max_len = max(lex.by_len) if lex.by_len else 0
         lex._apply_custom_interjections()
+        lex._calibrate_reading_priors()
         return lex
 
     def save(self, pkl_path: str):
@@ -240,7 +241,20 @@ class Lexicon:
         lex.by_len = defaultdict(list, data["by_len"])
         lex.max_len = data["max_len"]
         lex._apply_custom_interjections()
+        lex._calibrate_reading_priors()
         return lex
+
+    def _calibrate_reading_priors(self):
+        """Penalize ultra-rare/dialect chars with inflated single-reading priors and floor common chars' MOE readings."""
+        for body, lst in self.entries.items():
+            self.entries[body] = [
+                (
+                    t,
+                    ch,
+                    (lp - 3.0) if (u := self.uni.get(ch, -20.0)) < -11.5 else (max(lp, -4.0) if u > -9.5 else lp),
+                )
+                for t, ch, lp in lst
+            ]
 
     def _apply_custom_interjections(self):
         for body, tone, ch, lp in CUSTOM_INTERJECTIONS:

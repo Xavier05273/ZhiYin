@@ -11,7 +11,11 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 VERSION="${ZHIYIN_VERSION:-1.0.0}"
-ARCH="$(uname -m)"
+ARCH="${ZHIYIN_ARCH:-$(uname -m)}"
+case "$ARCH" in
+    aarch64|arm64) ARCH="arm64" ;;
+    x86_64|amd64|x64) ARCH="x86_64" ;;
+esac
 
 STAGE_DIR="$(mktemp -d /tmp/zhiyin_pkg_stage_XXXXXX)"
 SCRIPTS_DIR="$(mktemp -d /tmp/zhiyin_pkg_scripts_XXXXXX)"

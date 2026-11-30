@@ -191,10 +191,10 @@ class PersonalizationSidecar:
         with self.lock:
             if not self.ctx_totals:
                 return None, 0.0
-            for n in (2, 1, 0):
-                ctx = "".join(hist_tuple[-n:]) if n > 0 and len(hist_tuple) >= n else ""
-                if n > 0 and len(hist_tuple) < n:
+            for n in (2, 1):
+                if len(hist_tuple) < n:
                     continue
+                ctx = "".join(hist_tuple[-n:])
                 tot = self.ctx_totals.get(ctx, 0.0)
                 if tot > 0.0:
                     cnt = self.ngrams[ctx].get(ch, 0.0)
@@ -251,12 +251,13 @@ class PersonalizationSidecar:
                         if k not in merged_words or b_val > merged_words[k]:
                             merged_words[k] = b_val
             user_words = [(sk, w, b) for (sk, w), b in merged_words.items()]
-            ngram_totals = [(ctx, float(tot)) for ctx, tot in self.ctx_totals.items() if tot > 0.0]
+            ngram_totals = [(ctx, float(tot)) for ctx, tot in self.ctx_totals.items() if ctx and tot >= 2.0]
             ngram_counts = [
                 (ctx, ch, float(cnt))
                 for ctx, ch_map in self.ngrams.items()
+                if ctx and self.ctx_totals.get(ctx, 0.0) >= 2.0
                 for ch, cnt in ch_map.items()
-                if cnt > 0.0
+                if cnt >= 1.5
             ]
             return self.version, user_words, ngram_totals, ngram_counts
 

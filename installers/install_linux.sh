@@ -120,22 +120,41 @@ if [ "$SKIP_MODELS" -eq 1 ]; then
 fi
 bash "$PKG_ROOT/scripts/setup_linux.sh" "${SETUP_ARGS[@]}"
 
-# 3b. 若壓縮包內含編譯好的 Fcitx5 前端模組 (.so / .conf)，安裝至系統/使用者目錄並重啟 Fcitx5
+# 3b. 安裝 Fcitx5 前端模組 (優先使用預編譯檔案，否則於有 Fcitx5 開發標頭檔時從原始碼編譯)
+if [ "$(id -u)" -eq 0 ]; then
+    FCITX_LIB="/usr/local/lib/fcitx5"
+    FCITX_SHARE="/usr/local/share/fcitx5"
+    FCITX_PREFIX="/usr/local"
+else
+    FCITX_LIB="$HOME/.local/lib/fcitx5"
+    FCITX_SHARE="$HOME/.local/share/fcitx5"
+    FCITX_PREFIX="$HOME/.local"
+fi
+
 if [ -d "$PKG_ROOT/fcitx5" ]; then
-    echo "      偵測到 Fcitx5 前端模組，正在部署..."
-    if [ "$(id -u)" -eq 0 ]; then
-        FCITX_LIB="/usr/local/lib/fcitx5"
-        FCITX_SHARE="/usr/local/share/fcitx5"
-    else
-        FCITX_LIB="$HOME/.local/lib/fcitx5"
-        FCITX_SHARE="$HOME/.local/share/fcitx5"
-    fi
+    echo "      偵測到預編譯 Fcitx5 前端模組，正在部署至 $FCITX_PREFIX..."
     mkdir -p "$FCITX_LIB" "$FCITX_SHARE/addon" "$FCITX_SHARE/inputmethod"
-    find "$PKG_ROOT/fcitx5" -maxdepth 2 -name "*.so" -exec cp -f {} "$FCITX_LIB/" \;
+    find "$PKG_ROOT/fcitx5" -maxdepth 3 -name "*.so" -exec cp -f {} "$FCITX_LIB/" \;
     [ -d "$PKG_ROOT/fcitx5/addon" ] && cp -rf "$PKG_ROOT/fcitx5/addon/"* "$FCITX_SHARE/addon/" 2>/dev/null || true
     [ -d "$PKG_ROOT/fcitx5/inputmethod" ] && cp -rf "$PKG_ROOT/fcitx5/inputmethod/"* "$FCITX_SHARE/inputmethod/" 2>/dev/null || true
     if command -v fcitx5-remote >/dev/null 2>&1 && pgrep -x fcitx5 >/dev/null 2>&1; then
         fcitx5-remote -r || true
+    fi
+elif [ -f "$PKG_ROOT/fcitx5_plugin/CMakeLists.txt" ] && command -v cmake >/dev/null 2>&1; then
+    if pkg-config --exists Fcitx5Core 2>/dev/null || [ -d "/usr/include/Fcitx5" ] || [ -d "/usr/local/include/Fcitx5" ]; then
+        echo "      偵測到 Fcitx5 開發環境，正在編譯 Fcitx5 插件..."
+        FCITX_BUILD="$(mktemp -d /tmp/zhiyin_fcitx5_XXXXXX)"
+        if cmake -S "$PKG_ROOT/fcitx5_plugin" -B "$FCITX_BUILD" -DCMAKE_INSTALL_PREFIX="$FCITX_PREFIX" -DCMAKE_INSTALL_LIBDIR=lib && \
+           cmake --build "$FCITX_BUILD" -j"$(nproc 2>/dev/null || echo 2)" && \
+           cmake --install "$FCITX_BUILD"; then
+            echo "      Fcitx5 插件已編譯並安裝至 $FCITX_PREFIX"
+            if command -v fcitx5-remote >/dev/null 2>&1 && pgrep -x fcitx5 >/dev/null 2>&1; then
+                fcitx5-remote -r || true
+            fi
+        else
+            echo "      Warning: Fcitx5 插件編譯失敗，將僅使用背景 TCP 服務與 CLI 模式。"
+        fi
+        rm -rf "$FCITX_BUILD"
     fi
 fi
 

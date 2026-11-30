@@ -136,20 +136,25 @@ def apply_body_key(pending_keys: str, ch: str):
 
 
 class DaemonClient:
-    def __init__(self, host=DAEMON_HOST, port=DAEMON_PORT):
+    def __init__(self, host=DAEMON_HOST, port=DAEMON_PORT, io_timeout=0.5):
         self.host = host
         self.port = port
+        self.io_timeout = io_timeout
         self.sock = None
         self.rfile = None
         self._last_launch_try = 0.0
+        self._io_lock = threading.Lock()
+        self._reconnect_lock = threading.Lock()
+        self._reconnecting = False
 
-    def _connect(self, timeout=1.5):
+    def _connect(self, timeout=0.3):
         s = socket.create_connection((self.host, self.port), timeout=timeout)
         try:
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         except OSError:
             pass
-        s.settimeout(3.0)
+        s.settimeout(self.io_timeout)
         self.sock = s
         self.rfile = s.makefile("r", encoding="utf-8")
 
@@ -233,28 +238,72 @@ class DaemonClient:
         except Exception:
             pass
 
-    def request(self, payload: dict) -> dict:
-        msg = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        for attempt in range(2):
+    def ensure_alive_async(self):
+        with self._reconnect_lock:
+            if self._reconnecting:
+                return
+            self._reconnecting = True
+
+        def _worker():
             try:
-                if self.sock is None:
-                    self._connect(timeout=0.6)
-                self.sock.sendall(msg)
-                line = self.rfile.readline()
-                if not line:
-                    raise ConnectionResetError("EOF from daemon")
-                return json.loads(line)
-            except Exception:
-                self._close()
-                if attempt == 0:
-                    self._ensure_daemon_started()
-                    for _ in range(15):
-                        time.sleep(0.2)
+                if not self._io_lock.acquire(blocking=False):
+                    return
+                try:
+                    if self.sock is None:
                         try:
-                            self._connect(timeout=0.5)
-                            break
+                            self._connect(timeout=0.3)
                         except Exception:
                             self._close()
+                    if self.sock is not None:
+                        try:
+                            self.sock.sendall(b'{"cmd":"ping"}\n')
+                            line = self.rfile.readline()
+                            if line:
+                                return
+                        except Exception:
+                            self._close()
+                finally:
+                    self._io_lock.release()
+
+                self._ensure_daemon_started()
+                for _ in range(25):
+                    time.sleep(0.2)
+                    with self._io_lock:
+                        if self.sock is not None:
+                            return
+                        try:
+                            self._connect(timeout=0.3)
+                            return
+                        except Exception:
+                            self._close()
+            finally:
+                with self._reconnect_lock:
+                    self._reconnecting = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def request(self, payload: dict) -> dict:
+        msg = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._io_lock:
+            was_connected = self.sock is not None
+            for attempt in range(2):
+                try:
+                    if self.sock is None:
+                        self._connect(timeout=0.25)
+                    self.sock.sendall(msg)
+                    line = self.rfile.readline()
+                    if not line:
+                        raise ConnectionResetError("EOF from daemon")
+                    return json.loads(line)
+                except Exception:
+                    self._close()
+                    # Only retry immediately once if we had a stale socket from sleep/idle
+                    if attempt == 0 and was_connected:
+                        was_connected = False
+                        continue
+                    break
+        # Daemon is down or still starting: wake it in background without blocking typing
+        self.ensure_alive_async()
         return {"ok": False, "candidates": []}
 
 
@@ -343,6 +392,7 @@ class NeuralBopomofoTextService(TextService):
         self.customizeUI(candFontName="Microsoft JhengHei", candFontSize=14, candPerRow=1, candUseCursor=True)
         self.setKeyboardOpen(self.chinese_mode)
         self.setSelKeys("123456789")
+        _CLIENT.ensure_alive_async()
 
     def onKeyboardStatusChanged(self, opened):
         super().onKeyboardStatusChanged(opened)

@@ -113,7 +113,7 @@ if ($RunInWsl) {
 
 # 4. Register PIME TSF DLLs so Windows recognizes the new IME profile
 Write-Host "[4/4] Registering Windows TSF input method..." -ForegroundColor Cyan
-foreach ($arch in @("x86", "x64")) {
+foreach ($arch in @("x86", "x64", "arm64")) {
     $dll = Join-Path $PimeDir "$arch\PIMETextService.dll"
     if (Test-Path $dll) {
         Start-Process -FilePath "regsvr32.exe" -ArgumentList "/s `"$dll`"" -Wait

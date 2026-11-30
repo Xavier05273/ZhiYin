@@ -16,6 +16,8 @@ install:
 	cp -R "$(REPO_ROOT)/ime_engine" "$(INSTALL_DIR)/"
 	cp -R "$(REPO_ROOT)/scripts" "$(INSTALL_DIR)/"
 	cp -R "$(REPO_ROOT)/models" "$(INSTALL_DIR)/"
+	if [ -d "$(REPO_ROOT)/fcitx5_plugin" ]; then cp -R "$(REPO_ROOT)/fcitx5_plugin" "$(INSTALL_DIR)/"; fi
+	if [ -d "$(REPO_ROOT)/fcitx5" ]; then cp -R "$(REPO_ROOT)/fcitx5" "$(INSTALL_DIR)/"; fi
 	rm -rf "$(INSTALL_DIR)/ime_engine/__pycache__" "$(INSTALL_DIR)/scripts/__pycache__"
 	rm -f "$(INSTALL_DIR)/models/user_memory.db"*
 	@echo "Installed ZhiYin core to $(INSTALL_DIR)"
