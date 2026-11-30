@@ -598,6 +598,7 @@ void ZhiYinState::openCharCandidates() {
 
     auto charList = engine_->client().charCands(sylList_[targetIdx], ctxText_ + prefix, suffix, 36);
     if (charList.empty()) return;
+    charCands_ = charList;
 
     auto candList = std::make_unique<CommonCandidateList>();
     candList->setPageSize(kCandsPerPage);
@@ -619,10 +620,8 @@ void ZhiYinState::openCharCandidates() {
 }
 
 void ZhiYinState::selectCandidateAt(int globalIndex) {
-    auto candList = ic_->inputPanel().candidateList();
-    if (!candList || globalIndex < 0 || globalIndex >= candList->totalSize()) return;
-    const auto &word = candList->candidate(globalIndex);
-    std::string chosen = word.text().toString();
+    if (globalIndex < 0 || globalIndex >= static_cast<int>(charCands_.size())) return;
+    const std::string &chosen = charCands_[globalIndex];
     if (chosen.empty()) return;
 
     pinnedChars_[candTargetIdx_] = chosen;

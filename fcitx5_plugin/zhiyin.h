@@ -2,6 +2,7 @@
 
 #include <fcitx/addonfactory.h>
 #include <fcitx/addoninstance.h>
+#include <fcitx/addonmanager.h>
 #include <fcitx/candidatelist.h>
 #include <fcitx/inputcontext.h>
 #include <fcitx/inputcontextproperty.h>
@@ -89,6 +90,7 @@ private:
     std::string pendingKeys_;
     std::string ctxText_;
     std::vector<std::string> candidates_;
+    std::vector<std::string> charCands_;
     std::map<int, std::string> pinnedChars_;
     bool rerankPending_ = false;
     bool selecting_ = false;
