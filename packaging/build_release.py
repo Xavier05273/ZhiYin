@@ -165,7 +165,7 @@ def build_macos_tar(dist_dir: Path, version: str, arch: str, include_large_model
 
 def main():
     parser = argparse.ArgumentParser(description="Build ZhiYin release packages.")
-    parser.add_argument("--version", default="1.0.0", help="Release version (default: 1.0.0)")
+    parser.add_argument("--version", default="1.0.0-beta", help="Release version (default: 1.0.0-beta)")
     parser.add_argument(
         "--platform",
         choices=["all", "windows", "linux", "macos"],

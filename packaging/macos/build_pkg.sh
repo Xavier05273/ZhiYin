@@ -10,7 +10,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VERSION="${ZHIYIN_VERSION:-1.0.0}"
+VERSION="${ZHIYIN_VERSION:-1.0.0-beta}"
 ARCH="${ZHIYIN_ARCH:-$(uname -m)}"
 case "$ARCH" in
     aarch64|arm64) ARCH="arm64" ;;

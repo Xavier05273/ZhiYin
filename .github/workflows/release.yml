@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version (without leading v)"
         required: false
-        default: "1.0.0"
+        default: "1.0.0-beta"
 
 jobs:
   windows:
@@ -31,7 +31,7 @@ jobs:
       - name: Resolve version
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v') } else { "${{ inputs.version || '1.0.0' }}" }
+          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v') } else { "${{ inputs.version || '1.0.0-beta' }}" }
           "VERSION=$ver" >> $env:GITHUB_ENV
 
       - name: Install Inno Setup
@@ -81,7 +81,7 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="${{ inputs.version || '1.0.0' }}"
+            VERSION="${{ inputs.version || '1.0.0-beta' }}"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
@@ -130,7 +130,7 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
           else
-            VERSION="${{ inputs.version || '1.0.0' }}"
+            VERSION="${{ inputs.version || '1.0.0-beta' }}"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 

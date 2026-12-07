@@ -1,6 +1,6 @@
 # Compile installers\windows_installer\setup.exe (AnyCPU) and optional dist\ZhiYin-v<ver>-win-<arch>-setup.exe
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.0.0-beta",
     [switch]$BuildDist
 )
 

@@ -1,11 +1,11 @@
 ; Inno Setup script for ZhiYin
-; Build x64:   iscc.exe /DArch=x64 /DMyAppVersion=1.0.0 packaging\windows\ZhiYin.iss
-; Build arm64: iscc.exe /DArch=arm64 /DMyAppVersion=1.0.0 packaging\windows\ZhiYin.iss
+; Build x64:   iscc.exe /DArch=x64 /DMyAppVersion=1.0.0-beta packaging\windows\ZhiYin.iss
+; Build arm64: iscc.exe /DArch=arm64 /DMyAppVersion=1.0.0-beta packaging\windows\ZhiYin.iss
 ; Produces: dist\ZhiYin-v<ver>-win-<arch>-setup.exe
 
 #define MyAppName "ZhiYin"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.0-beta"
 #endif
 #ifndef Arch
   #define Arch "x64"
