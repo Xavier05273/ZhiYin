@@ -256,6 +256,12 @@ bool DaemonClient::ensureConnected() {
 
     int nodelay = 1;
     ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+#ifdef SO_NOSIGPIPE
+    // macOS/BSD has no MSG_NOSIGNAL; suppress SIGPIPE at the socket level so a
+    // dropped daemon connection cannot kill the host IME process (Fcitx5.app).
+    int nosigpipe = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, sizeof(nosigpipe));
+#endif
 
     struct timeval tv;
     tv.tv_sec = 0;
@@ -292,7 +298,10 @@ void DaemonClient::tryStartDaemon() {
     }
     if (const char *home = std::getenv("HOME")) {
         roots.emplace_back(std::string(home) + "/.local/share/ZhiYin");
+        // macOS install locations used by install_macos.command / the .pkg
+        roots.emplace_back(std::string(home) + "/Library/Application Support/ZhiYin");
     }
+    roots.emplace_back("/Library/Application Support/ZhiYin");
     roots.emplace_back("/usr/local/share/ZhiYin");
     roots.emplace_back("/usr/share/ZhiYin");
 
@@ -317,7 +326,12 @@ std::string DaemonClient::sendRequest(const std::string &jsonLine) {
         }
 
         std::string payload = jsonLine + "\n";
+#ifdef MSG_NOSIGNAL
         ssize_t sent = ::send(sockFd_, payload.data(), payload.size(), MSG_NOSIGNAL);
+#else
+        // macOS/BSD: SIGPIPE is suppressed via SO_NOSIGPIPE in ensureConnected().
+        ssize_t sent = ::send(sockFd_, payload.data(), payload.size(), 0);
+#endif
         if (sent != static_cast<ssize_t>(payload.size())) {
             closeSocket();
             continue;

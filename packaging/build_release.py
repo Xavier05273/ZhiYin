@@ -156,6 +156,16 @@ def build_macos_tar(dist_dir: Path, version: str, arch: str, include_large_model
     with tarfile.open(out_path, "w:gz") as tf:
         for src, rel in files:
             _add_tar_file(tf, src, f"{root_name}/{rel}")
+        # macOS frontend is the fcitx5-macos host + this same Fcitx5 addon
+        # (built on the user's Mac by packaging/macos/build_fcitx5_plugin.sh).
+        fcitx_src_dir = PKG_ROOT / "fcitx5_plugin"
+        if fcitx_src_dir.is_dir():
+            for p in sorted(fcitx_src_dir.rglob("*")):
+                if p.is_file() and should_include(p.relative_to(PKG_ROOT), include_large_models, platform="macos"):
+                    _add_tar_file(tf, p, f"{root_name}/{p.relative_to(PKG_ROOT).as_posix()}")
+        build_script = PKG_ROOT / "packaging" / "macos" / "build_fcitx5_plugin.sh"
+        if build_script.is_file():
+            _add_tar_file(tf, build_script, f"{root_name}/packaging/macos/build_fcitx5_plugin.sh", executable=True)
         install_cmd = PKG_ROOT / "installers" / "install_macos.command"
         if install_cmd.is_file():
             _add_tar_file(tf, install_cmd, f"{root_name}/install.sh", executable=True)

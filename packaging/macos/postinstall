@@ -9,18 +9,18 @@ if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ]; then
     USER_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
 fi
 
-# Register .app if installed into /Library/Input Methods/ZhiYin.app
-if [ -d "/Library/Input Methods/ZhiYin.app" ]; then
-    xattr -cr "/Library/Input Methods/ZhiYin.app" 2>/dev/null || true
-    if command -v swift >/dev/null 2>&1; then
-        swift -e 'import Carbon; let url = URL(fileURLWithPath: "/Library/Input Methods/ZhiYin.app"); TISRegisterInputSource(url as CFURL)' 2>/dev/null || true
-    fi
-fi
-
 # Run setup as the console user if possible so .venv and models are owned by the user
 if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && [ -n "$USER_HOME" ]; then
     chown -R "$TARGET_USER" "$INSTALL_ROOT" || true
     su - "$TARGET_USER" -c "bash '$INSTALL_ROOT/scripts/setup_macos.sh'" || true
+    # macOS frontend host is fcitx5-macos (installed separately by the user).
+    # If present, build the ZhiYin Fcitx5 plugin as the console user into
+    # ~/Library/fcitx5 (after chown, so dist/ is writable; non-fatal:
+    # engine-only mode still works without it).
+    if [ -f "$INSTALL_ROOT/packaging/macos/build_fcitx5_plugin.sh" ] \
+       && { [ -d "/Library/Input Methods/Fcitx5.app" ] || [ -d "$USER_HOME/Library/Input Methods/Fcitx5.app" ]; }; then
+        su - "$TARGET_USER" -c "bash '$INSTALL_ROOT/packaging/macos/build_fcitx5_plugin.sh' --install" >/dev/null 2>&1 || true
+    fi
 fi
 
 exit 0

@@ -33,16 +33,18 @@ mkdir -p "$APP_SUPPORT"
 cp "$PKG_ROOT/README.md" "$PKG_ROOT/LICENSE" "$PKG_ROOT/requirements.txt" "$APP_SUPPORT/"
 cp -R "$PKG_ROOT/ime_engine" "$APP_SUPPORT/"
 cp -R "$PKG_ROOT/scripts" "$APP_SUPPORT/"
+cp -R "$PKG_ROOT/fcitx5_plugin" "$APP_SUPPORT/"
+mkdir -p "$APP_SUPPORT/packaging/macos"
+cp "$PKG_ROOT/packaging/macos/build_fcitx5_plugin.sh" "$APP_SUPPORT/packaging/macos/"
 mkdir -p "$APP_SUPPORT/models"
 cp -R "$PKG_ROOT/models/"* "$APP_SUPPORT/models/" 2>/dev/null || true
 rm -rf "$APP_SUPPORT/ime_engine/__pycache__" "$APP_SUPPORT/scripts/__pycache__"
 rm -f "$APP_SUPPORT/models/user_memory.db"*
 
-# If a compiled InputMethodKit .app exists, stage it into /Library/Input Methods/
-if [ -d "$PKG_ROOT/macos_ime/ZhiYin.app" ]; then
-    mkdir -p "$STAGE_DIR/Library/Input Methods"
-    cp -R "$PKG_ROOT/macos_ime/ZhiYin.app" "$STAGE_DIR/Library/Input Methods/"
-fi
+# No standalone InputMethodKit .app is shipped: the macOS frontend host is
+# fcitx5-macos (installed separately by the user) and ZhiYin ships as its
+# Fcitx5 plugin, built on the user's machine by the postinstall script
+# (packaging/macos/build_fcitx5_plugin.sh) when Fcitx5.app is present.
 
 cp "$SCRIPT_DIR/postinstall" "$SCRIPTS_DIR/postinstall"
 chmod +x "$SCRIPTS_DIR/postinstall"

@@ -94,22 +94,29 @@ if [ "$SKIP_MODELS" -eq 1 ]; then
 fi
 bash "$PKG_ROOT/scripts/setup_macos.sh" "${SETUP_ARGS[@]}"
 
-# 3b. 若壓縮包內含已編譯的 InputMethodKit .app，則安裝至 ~/Library/Input Methods/ 並向系統註冊
-for app_candidate in "$PKG_ROOT/ZhiYin.app" "$PKG_ROOT/macos_ime/ZhiYin.app"; do
-    if [ -d "$app_candidate" ]; then
-        IM_DIR="$HOME/Library/Input Methods"
-        TARGET_APP="$IM_DIR/ZhiYin.app"
-        echo "      安裝 macOS 輸入法前端至 $TARGET_APP..."
-        mkdir -p "$IM_DIR"
-        rm -rf "$TARGET_APP"
-        cp -R "$app_candidate" "$TARGET_APP"
-        xattr -cr "$TARGET_APP" 2>/dev/null || true
-        if command -v swift >/dev/null 2>&1; then
-            swift -e "import Carbon; let u = URL(fileURLWithPath: \"$TARGET_APP\"); TISRegisterInputSource(u as CFURL)" 2>/dev/null || true
-        fi
-        break
+# 3b. macOS 前端：fcitx5-macos (小企鹅輸入法) 宿主
+# PIME 是 Windows 的前端框架；macOS 的對應宿主是 fcitx5-macos，
+# 它內含 InputMethodKit 前端並載入 Fcitx5 addon。所以不另寫 .app，
+# 直接把與 Linux 共用的 fcitx5_plugin addon 編進它的插件目錄
+# (~/Library/fcitx5)，重啟 Fcitx5 後在輸入法設定啟用 ZhiYin 即可打字。
+FCITX5_PLUGIN_DIR="$HOME/Library/fcitx5"
+if [ -d "$PKG_ROOT/fcitx5" ] && [ -n "$(find "$PKG_ROOT/fcitx5" -name '*.so' -print -quit 2>/dev/null)" ]; then
+    echo "      偵測到預編譯 Fcitx5 前端模組，正在部署至 $FCITX5_PLUGIN_DIR..."
+    mkdir -p "$FCITX5_PLUGIN_DIR/lib/fcitx5" "$FCITX5_PLUGIN_DIR/share/fcitx5/addon" "$FCITX5_PLUGIN_DIR/share/fcitx5/inputmethod"
+    find "$PKG_ROOT/fcitx5" -name '*.so' -exec cp -f {} "$FCITX5_PLUGIN_DIR/lib/fcitx5/" \; 2>/dev/null || true
+    [ -d "$PKG_ROOT/fcitx5/addon" ] && cp -rf "$PKG_ROOT/fcitx5/addon/"* "$FCITX5_PLUGIN_DIR/share/fcitx5/addon/" 2>/dev/null || true
+    [ -d "$PKG_ROOT/fcitx5/inputmethod" ] && cp -rf "$PKG_ROOT/fcitx5/inputmethod/"* "$FCITX5_PLUGIN_DIR/share/fcitx5/inputmethod/" 2>/dev/null || true
+elif [ -f "$PKG_ROOT/fcitx5_plugin/CMakeLists.txt" ] && [ -f "$PKG_ROOT/packaging/macos/build_fcitx5_plugin.sh" ] \
+     && { [ -d "/Library/Input Methods/Fcitx5.app" ] || [ -d "$HOME/Library/Input Methods/Fcitx5.app" ]; }; then
+    echo "      偵測到 fcitx5-macos，正在本機編譯 ZhiYin Fcitx5 插件並安裝至 $FCITX5_PLUGIN_DIR..."
+    if ! bash "$PKG_ROOT/packaging/macos/build_fcitx5_plugin.sh" --install; then
+        echo "      Warning: Fcitx5 插件編譯失敗，將僅使用背景 TCP 服務與 CLI 模式。可稍後手動執行 packaging/macos/build_fcitx5_plugin.sh --install 重試。"
     fi
-done
+else
+    echo "      未偵測到 fcitx5-macos (小企鹅輸入法)：macOS 前端宿主尚未安裝，目前僅能以引擎/CLI 模式運作。"
+    echo "      請先至 https://github.com/fcitx/fcitx5-macos 安裝 fcitx5-macos，在系統設定加入 Fcitx5 輸入來源，"
+    echo "      再執行 bash \"$PKG_ROOT/packaging/macos/build_fcitx5_plugin.sh\" --install 編譯並安裝插件，重啟 Fcitx5 後啟用 ZhiYin。"
+fi
 
 # 4. 啟動背景服務或建立 LaunchAgent
 if [ "$INSTALL_LAUNCHAGENT" -eq 1 ]; then
@@ -157,4 +164,4 @@ echo "  互動測試 CLI: \"$PKG_ROOT/.venv/bin/python\" \"$PKG_ROOT/scripts/cli
 echo "  啟動服務:     bash \"$PKG_ROOT/scripts/start_daemon.sh\""
 echo "  停止服務:     bash \"$PKG_ROOT/scripts/stop_daemon.sh\""
 echo ""
-echo "提醒：PIME 為 Windows 專用框架，macOS 上推論引擎會以背景 TCP 服務 (127.0.0.1:18493) 與 CLI 模式運作。"
+echo "提醒：PIME 為 Windows 專用框架；macOS 前端宿主改用 fcitx5-macos (小企鹅)。未安裝 fcitx5-macos 時，推論引擎僅以背景 TCP 服務 (127.0.0.1:18493) 與 CLI 模式運作，系統輸入選單不會有 ZhiYin；安裝 fcitx5-macos 並啟用 ZhiYin 插件後即可在任意 app 打字。"

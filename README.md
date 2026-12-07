@@ -24,7 +24,7 @@
 - `ime_engine/`：推論核心（大千鍵位、字音詞庫、C++ / Python KenLM 解碼器、NumPy + ONNX INT8 重排器、TCP 常駐伺服器）
 - `models/`：詞庫與模型檔案（`lexicon.pkl`、`word_trie.pkl`、`tokenizer.json` 已附帶；大型權重 `lm4_133m_0013_quant.bin` 與 `reranker_full_kv_int8.onnx` 託管於 [Hugging Face](https://huggingface.co/datasets/Ada0220/ZhiYin)）
 - `pime_plugin/`：Windows PIME 系統輸入法外掛
-- `fcitx5_plugin/`：Linux Fcitx5 輸入法外掛（C++17 / CMake）
+- `fcitx5_plugin/`：Fcitx5 輸入法外掛（C++17 / CMake），Linux 直接使用，macOS 則由 [fcitx5-macos](https://github.com/fcitx/fcitx5-macos)（小企鹅）當前端宿主載入，同一支 addon 兩平台共用
 - `installers/`：三平台一鍵安裝程式（`windows_installer/setup.exe`、`install_linux.sh`、`install_macos.command`）
 - `packaging/`：三平台發行打包腳本（`build_release.py`、Inno Setup、macOS `.pkg`、Linux `Makefile`）
 - `scripts/`：各平台環境建置、模型下載 (`download_models.py`)、背景服務啟動 (`start_daemon.sh` / `start_daemon.ps1`)、CLI 測試 (`cli_test.py`)
@@ -69,10 +69,13 @@ ZhiYin 的個人化原本需要時間累積；現在可直接接續微軟新注�
 
 因為我沒有 Mac，虛擬機部署起來也是麻煩且效能極差，所以希望如果有 Mac 的朋友可以幫忙測試（目前尚未在實體 Mac 上完整驗證）。
 
-1. 下載 [.pkg 安裝檔（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-arm64-1.0.0-beta.pkg)／[x86_64 .pkg](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-x86_64-1.0.0-beta.pkg) 雙擊安裝，會裝到 `/Library/Application Support/ZhiYin` 並建置環境與下載模型；裝完後自行執行該目錄的 `scripts/start_daemon.sh` 啟動背景服務（或用 `scripts/cli_test.py` 測試），`.pkg` 不會自動設成開機啟動。
-2. 下載 [tar.gz（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-arm64.tar.gz)／[x86_64 tar.gz](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-x86_64.tar.gz) 解壓後執行 `bash install.sh` 或雙擊 `install_macos.command`（兩者是同一支腳本，原始檔是 `installers/install_macos.command`），可添加參數 `--launchagent` 設為登入自啟。
+macOS 前端策略：不另寫 InputMethodKit `.app`，依仗 [fcitx5-macos](https://github.com/fcitx/fcitx5-macos)（小企鹅輸入法）當前端宿主，角色對應 Windows 的 PIME；ZhiYin 以既有的 `fcitx5_plugin` addon 身份接入，和 Linux 共用同一支插件。**前置條件**：先安裝 fcitx5-macos（macOS ≥ 13.3），並在「系統設定 → 鍵盤 → 輸入來源」加入 Fcitx5。
 
-注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
+1. 下載 [.pkg 安裝檔（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-arm64-1.0.0-beta.pkg)／[x86_64 .pkg](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-x86_64-1.0.0-beta.pkg) 雙擊安裝，會裝到 `/Library/Application Support/ZhiYin` 並建置環境與下載模型；若已安裝 fcitx5-macos，postinstall 會以目前使用者把 ZhiYin 插件編譯安裝到 `~/Library/fcitx5`（未安裝 fcitx5-macos 時僅引擎模式，之後可執行該目錄的 `packaging/macos/build_fcitx5_plugin.sh --install` 補裝）。裝完後執行該目錄的 `scripts/start_daemon.sh` 啟動背景服務（或用 `scripts/cli_test.py` 測試），`.pkg` 不會自動設成開機啟動。
+2. 下載 [tar.gz（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-arm64.tar.gz)／[x86_64 tar.gz](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-x86_64.tar.gz) 解壓後執行 `bash install.sh` 或雙擊 `install_macos.command`（兩者是同一支腳本，原始檔是 `installers/install_macos.command`），可添加參數 `--launchagent` 設為登入自啟；偵測到 fcitx5-macos 時會在本機編譯並安裝插件。
+3. 啟用打字：重啟 Fcitx5（選單列 Restart，或 `killall Fcitx5` 後重新打開 `/Library/Input Methods/Fcitx5.app`），在 Fcitx5 的輸入法設定中啟用 ZhiYin，再把系統輸入來源切到 Fcitx5 即可打字（引擎需先啟動）。
+
+注意：未安裝 fcitx5-macos 時，macOS 沒有系統輸入法前端，ZhiYin 僅能以背景 TCP 服務（`127.0.0.1:18493`）與 CLI 模式運作，在系統輸入法選單不會看到 ZhiYin。
 
 ## 從原始碼安裝 / 打包（開發者）
 
