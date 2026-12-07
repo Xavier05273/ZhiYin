@@ -337,11 +337,7 @@ def load_phrase_file(path: str):
 
 
 def find_default_ms_files():
-    """Candidate TCEUDP.UPT locations, newest first.
-
-    Covers native Windows (%APPDATA%) and a WSL-hosted daemon reading
-    the Windows host's profile (/mnt/c/Users/*/AppData/...).
-    """
+    """Candidate TCEUDP.UPT locations, newest first (native Windows %APPDATA%)."""
     candidates = []
     appdata = os.environ.get("APPDATA")
     if appdata:
@@ -350,7 +346,6 @@ def find_default_ms_files():
     if system_root:
         candidates.append(os.path.join(system_root, "System32", UPT_BASENAME))  # legacy XP era
     for pattern in (
-        "/mnt/c/Users/*/AppData/Roaming/Microsoft/Ime/*/IMETC/" + UPT_BASENAME,
         os.path.expanduser("~/AppData/Roaming/Microsoft/Ime/*/IMETC/" + UPT_BASENAME),
     ):
         candidates.extend(glob.glob(pattern))

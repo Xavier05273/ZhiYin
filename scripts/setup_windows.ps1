@@ -23,7 +23,7 @@ if (-not (Test-Path $VenvPython)) {
             $pyCmd = Get-Command python -ErrorAction SilentlyContinue
         }
         if (-not $pyCmd) {
-            throw "Python 3 is not installed or not in PATH. Please install Python 3.10+ from https://www.python.org/downloads/ (check 'Add Python to PATH') or run setup.exe --wsl."
+            throw "Python 3 is not installed or not in PATH. Please install Python 3.10+ from https://www.python.org/downloads/ (check 'Add Python to PATH')."
         }
     }
     & python -m venv $VenvDir
@@ -36,7 +36,7 @@ Write-Host "[2/3] Installing Python dependencies..." -ForegroundColor Cyan
 & $VenvPython -m pip install --upgrade pip
 & $VenvPip install -r (Join-Path $PkgRoot "requirements.txt")
 if ($LASTEXITCODE -ne 0) {
-    throw "pip install failed. If compiling 'kenlm' failed on Windows, install Microsoft C++ Build Tools (Desktop development with C++) or use WSL2 mode: setup.exe --wsl"
+    throw "pip install failed. If compiling 'kenlm' failed on Windows, install Microsoft C++ Build Tools (Desktop development with C++)."
 }
 
 if (-not $SkipModels) {

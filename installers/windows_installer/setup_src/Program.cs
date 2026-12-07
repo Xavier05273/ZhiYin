@@ -17,9 +17,7 @@ namespace ZhiYinSetup
             Console.OutputEncoding = Encoding.UTF8;
             Console.Title = "ZhiYin 安裝程式";
 
-            bool useWsl = false;
             bool noPause = false;
-            string wslDistro = "";
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -29,17 +27,9 @@ namespace ZhiYinSetup
                     PrintHelp();
                     return 0;
                 }
-                else if (a == "--wsl" || a == "-UseWsl")
-                {
-                    useWsl = true;
-                }
                 else if (a == "--no-pause" || a == "-NoPause")
                 {
                     noPause = true;
-                }
-                else if ((a == "--distro" || a == "-WslDistro") && i + 1 < args.Length)
-                {
-                    wslDistro = args[++i];
                 }
             }
 
@@ -103,8 +93,6 @@ namespace ZhiYinSetup
                 psArgs.Append("-NoProfile -ExecutionPolicy Bypass -File \"");
                 psArgs.Append(installPs1);
                 psArgs.Append("\"");
-                if (useWsl) psArgs.Append(" -UseWsl");
-                if (!string.IsNullOrEmpty(wslDistro)) psArgs.Append(" -WslDistro \"" + wslDistro + "\"");
                 if (noPause) psArgs.Append(" -NoPause");
 
                 var psi = new ProcessStartInfo
@@ -229,8 +217,6 @@ namespace ZhiYinSetup
         {
             Console.WriteLine("ZhiYin Windows 安裝程式");
             Console.WriteLine("用法: setup.exe [選項]");
-            Console.WriteLine("  --wsl             強制使用 WSL2 模式執行推論伺服器");
-            Console.WriteLine("  --distro <name>   指定 WSL2 發行版名稱 (例如 Ubuntu-24.04)");
             Console.WriteLine("  --no-pause        安裝結束後不暫停等待按鍵");
             Console.WriteLine("  -h, --help        顯示此說明");
         }

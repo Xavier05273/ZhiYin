@@ -189,7 +189,7 @@ class DaemonClient:
 
         windows_python = cfg.get("windows_python", "").strip()
         server_path = cfg.get("server_path", "").strip()
-        if cfg.get("mode") == "windows" or (windows_python and server_path):
+        if windows_python and server_path:
             if not (windows_python and server_path and os.path.exists(windows_python) and os.path.exists(server_path)):
                 return
             log_path = cfg.get("log_path", "").strip()
@@ -217,26 +217,6 @@ class DaemonClient:
                         pass
             return
 
-        distro = cfg.get("wsl_distro", "").strip()
-        script_path = cfg.get("start_daemon_path", "").strip()
-
-        cmd = ["wsl.exe"]
-        if distro:
-            cmd.extend(["-d", distro])
-        if script_path:
-            cmd.extend(["--", script_path])
-        else:
-            cmd.extend(["--", "bash", "-lc", "~/neural_bopomofo_ime/scripts/start_daemon.sh"])
-
-        try:
-            subprocess.Popen(
-                cmd,
-                creationflags=0x08000000,  # CREATE_NO_WINDOW
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
 
     def ensure_alive_async(self):
         with self._reconnect_lock:
