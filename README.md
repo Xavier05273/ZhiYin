@@ -46,27 +46,33 @@ ZhiYin 的個人化原本需要時間累積；現在可直接接續微軟新注�
 - **刻意不匯入自動學習檔**：`TCHFTL.DAT`（常用新詞自動學習）與 `TCLRN.IMD`（個人化選字調整）會直接拒絕——它們會把「按太快選錯字直接送出」的錯字當成新詞學進來，反而拉低準確率。`TCEUDPX.UPT`（簡體版）亦不匯入。
 - **限制**：僅匯入 2–6 字的中文字詞（單字自訂讀音、非中文詞、注音與字數對不上的詞條會跳過並回報數量；ZhiYin 的個人詞弧本身只作用於 2–6 音節）。
 
-## 一鍵安裝
+## 安裝
 
-前往 [GitHub Releases 最新版](https://github.com/Xavier05273/ZhiYin/releases/latest) 下載對應平台與架構的檔案。第一次安裝會自動建立 Python 環境、下載大型模型權重並註冊輸入法，過程需要網路，請不要關閉安裝視窗。
+請依裝置架構選擇下載連結（Windows 看「設定 → 系統 → 關於 → 系統類型」、macOS 看晶片、Linux 用 `uname -m` 確認）。
 
-架構選擇：Windows 看「設定 → 系統 → 關於 → 系統類型」；macOS 的 Apple Silicon 選 `arm64`、Intel 選 `x86_64`；Linux 可用 `uname -m` 確認。
+### Windows
 
-### Windows（x64 / ARM64）
+基於 [PIME](https://github.com/EasyIME/PIME) 開源專案，安裝程式會自動下載安裝 PIME、建立 Python 環境並下載模型權重（需要網路與系統管理員權限）。
 
-**推薦：直接執行安裝程式。** 下載 `ZhiYin-v*-win-<arch>-setup.exe` 雙擊安裝。它會安裝到 `%LocalAppData%\Programs\ZhiYin`，並自動設定 Python 環境、下載模型、安裝與註冊 PIME 輸入法。完成後按 **`Win + Space`** 切換至 **ZhiYin**。
+1. **一鍵安裝程式（推薦）**：下載 [x64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-win-x64-setup.exe)／[ARM64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-win-arm64-setup.exe) 後雙擊安裝，會裝到 `%LocalAppData%\Programs\ZhiYin`。
+2. **安裝包（portable）**：下載 [x64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-win-x64-portable.zip)／[ARM64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-win-arm64-portable.zip) 解壓後，進入解壓目錄執行 `.\installers\windows_installer\setup.exe`。注意這支是註冊引導程式，和上面的 Inno 安裝檔同名但不同。
 
-**進階：Portable 版。** 下載 `ZhiYin-v*-win-<arch>-portable.zip` 解壓後，執行內含的 `installers\windows_installer\setup.exe`（這個是註冊引導程式，不是上面的 Inno 安裝檔，兩者同名但不同）。portable 版不會經過 Inno 安裝精靈，適合自行指定解壓位置；首次執行會請求系統管理員權限，並自動建立 Python 環境、下載模型與註冊 PIME。
+安裝完成後按 **`Win + Space`** 切換至 ZhiYin。
 
-### Linux（x86_64 / ARM64）
+### Linux
 
-下載對應架構的 `ZhiYin-v*-linux-<arch>.tar.gz` 解壓。**檔名對照**：repo 裡的原始腳本是 `installers/install_linux.sh`，打包後的 tarball 會把它放在根目錄並改名為 `install.sh`，所以解壓後要執行的是 `bash install.sh`；若你是從原始碼安裝，則直接執行 `bash installers/install_linux.sh`。這支腳本會建立 `.venv`、下載模型權重，部署 Fcitx5 插件（壓縮包內含預編譯 `.so` 時直接部署，沒有且系統有 Fcitx5 開發標頭時才編譯，兩者都沒有則只啟動背景 TCP 服務），並啟動推論伺服器。常用選項：`--systemd`（建立開機自啟服務）、`--skip-models`、`--no-start`。完成後在 Fcitx5 設定中選擇 ZhiYin。
+基於 Fcitx5，但 **Fcitx5 本體要自己先安裝**；下面的 `install.sh`（repo 原始檔是 `installers/install_linux.sh`，打包後改名放在 tarball 根目錄）負責建立 Python 環境、下載模型、部署 ZhiYin 的 Fcitx5 插件並啟動背景服務。
 
-### macOS（Apple Silicon / Intel）
+下載 [x86_64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-linux-x86_64.tar.gz)／[ARM64](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-linux-arm64.tar.gz) 後解壓，執行 `./install.sh`，可添加參數 `--systemd`、`--skip-models`、`--no-start`。完成後在 Fcitx5 設定中選擇 ZhiYin。
 
-**推薦：`.pkg` 安裝檔。** 下載 `ZhiYin-macos-<arch>-*.pkg` 雙擊安裝，會把程式裝到 `/Library/Application Support/ZhiYin`，並自動建置 Python 環境、下載模型與啟動背景服務。
+### macOS
 
-**備用：tar.gz 手動安裝。** 下載 `ZhiYin-v*-macos-<arch>.tar.gz` 解壓後執行 `bash install.sh`（或在 Finder 雙擊 `install_macos.command`；tarball 根目錄這兩個檔案內容相同，原始檔是 `installers/install_macos.command`），需要登入自啟時加 `--launchagent`。注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
+因為我沒有 Mac，虛擬機部署起來也是麻煩且效能極差，所以希望如果有 Mac 的朋友可以幫忙測試（目前尚未在實體 Mac 上完整驗證）。
+
+1. 下載 [.pkg 安裝檔（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-arm64-1.0.0-beta.pkg)／[x86_64 .pkg](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-macos-x86_64-1.0.0-beta.pkg) 雙擊安裝，會裝到 `/Library/Application Support/ZhiYin` 並建置環境與下載模型；裝完後自行執行該目錄的 `scripts/start_daemon.sh` 啟動背景服務（或用 `scripts/cli_test.py` 測試），`.pkg` 不會自動設成開機啟動。
+2. 下載 [tar.gz（Apple Silicon）](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-arm64.tar.gz)／[x86_64 tar.gz](https://github.com/Xavier05273/ZhiYin/releases/download/v1.0.0-beta/ZhiYin-v1.0.0-beta-macos-x86_64.tar.gz) 解壓後執行 `bash install.sh` 或雙擊 `install_macos.command`（兩者是同一支腳本，原始檔是 `installers/install_macos.command`），可添加參數 `--launchagent` 設為登入自啟。
+
+注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
 
 ## 從原始碼安裝 / 打包（開發者）
 
