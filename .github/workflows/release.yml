@@ -116,11 +116,12 @@ jobs:
 
   macos:
     name: macOS (${{ matrix.arch }})
+    # macos-latest runners are Apple Silicon (ARM); macOS builds default to arm64.
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x86_64]
+        arch: [arm64]
     steps:
       - name: Checkout
         uses: actions/checkout@v4

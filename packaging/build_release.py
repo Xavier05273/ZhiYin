@@ -186,7 +186,7 @@ def main():
         "--arch",
         choices=["all", "x64", "x86_64", "arm64"],
         default="all",
-        help="Target architecture (default: all)",
+        help="Target architecture (default: all; macOS defaults to arm64 / Apple Silicon)",
     )
     parser.add_argument(
         "--fcitx5-dir",
@@ -205,11 +205,19 @@ def main():
     dist_dir.mkdir(parents=True, exist_ok=True)
 
     platforms = ["windows", "linux", "macos"] if args.platform == "all" else [args.platform]
-    arches = ["x64", "arm64"] if args.arch == "all" else [args.arch]
+
+    def arches_for(plat: str):
+        if args.arch != "all":
+            return [args.arch]
+        # macOS defaults to Apple Silicon (ARM); pass --arch x86_64 explicitly
+        # only for a legacy Intel build.
+        if plat == "macos":
+            return ["arm64"]
+        return ["x64", "arm64"]
 
     outputs = []
     for plat in platforms:
-        for arch in arches:
+        for arch in arches_for(plat):
             if plat == "windows":
                 outputs.append(build_windows_zip(dist_dir, args.version, arch, args.include_models))
             elif plat == "linux":
