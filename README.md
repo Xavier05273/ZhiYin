@@ -33,7 +33,7 @@
 
 ZhiYin 的個人化原本需要時間累積；現在可直接接續微軟新注音的手動造詞成果：
 
-- **自動匯入**：daemon 啟動時自動偵測 `%APPDATA%\Microsoft\Ime\15.0\IMETC\TCEUDP.UPT`（WSL 模式則讀取 `/mnt/c/Users/*/AppData/Roaming/Microsoft/Ime/*/IMETC/TCEUDP.UPT`），僅在檔案內容有變更時匯入。匯入的詞視為手動校訂詞彙（pinned），不會隨時間衰減；在微軟端刪除的詞，下次匯入時會同步刪除。
+- **自動匯入**：daemon 啟動時自動偵測 `%APPDATA%\Microsoft\Ime\15.0\IMETC\TCEUDP.UPT`，僅在檔案內容有變更時匯入。匯入的詞視為手動校訂詞彙（pinned），不會隨時間衰減；在微軟端刪除的詞，下次匯入時會同步刪除。
 - **官方匯出檔**：微軟新注音「使用者造詞」工具「匯出至檔案」產生的 `.txt` / `.dat`（Big5 或 UTF-8/UTF-16，內容為「詞彙 + 空白 + 注音」、注音以全形空白補齊）也支援。離線匯入（daemon 停止時執行）：
 
   ```bash
@@ -56,17 +56,17 @@ ZhiYin 的個人化原本需要時間累積；現在可直接接續微軟新注�
 
 **推薦：直接執行安裝程式。** 下載 `ZhiYin-v*-win-<arch>-setup.exe` 雙擊安裝。它會安裝到 `%LocalAppData%\Programs\ZhiYin`，並自動設定 Python 環境、下載模型、安裝與註冊 PIME 輸入法。完成後按 **`Win + Space`** 切換至 **ZhiYin**。
 
-**進階：Portable 版。** 下載 `ZhiYin-v*-win-<arch>-portable.zip` 解壓後，執行內含的 `installers\windows_installer\setup.exe`（這個是註冊引導程式，不是上面的 Inno 安裝檔，兩者同名但不同）。若 kenlm 在原生 Windows 編譯失敗，在解壓目錄改執行 `installers\windows_installer\setup.exe --wsl`，強制以 WSL2 模式啟動推論伺服器。
+**進階：Portable 版。** 下載 `ZhiYin-v*-win-<arch>-portable.zip` 解壓後，執行內含的 `installers\windows_installer\setup.exe`（這個是註冊引導程式，不是上面的 Inno 安裝檔，兩者同名但不同）。portable 版不會經過 Inno 安裝精靈，適合自行指定解壓位置；首次執行會請求系統管理員權限，並自動建立 Python 環境、下載模型與註冊 PIME。
 
 ### Linux（x86_64 / ARM64）
 
-下載對應架構的 `ZhiYin-v*-linux-<arch>.tar.gz` 解壓，進入目錄執行 `bash install.sh`。它會建立 `.venv`、下載模型權重，部署 Fcitx5 插件（壓縮包內含預編譯 `.so` 時直接部署，沒有且系統有 Fcitx5 開發標頭時才編譯，兩者都沒有則只啟動背景 TCP 服務），並啟動推論伺服器。常用選項：`--systemd`（建立開機自啟服務）、`--skip-models`、`--no-start`。完成後在 Fcitx5 設定中選擇 ZhiYin。
+下載對應架構的 `ZhiYin-v*-linux-<arch>.tar.gz` 解壓。**檔名對照**：repo 裡的原始腳本是 `installers/install_linux.sh`，打包後的 tarball 會把它放在根目錄並改名為 `install.sh`，所以解壓後要執行的是 `bash install.sh`；若你是從原始碼安裝，則直接執行 `bash installers/install_linux.sh`。這支腳本會建立 `.venv`、下載模型權重，部署 Fcitx5 插件（壓縮包內含預編譯 `.so` 時直接部署，沒有且系統有 Fcitx5 開發標頭時才編譯，兩者都沒有則只啟動背景 TCP 服務），並啟動推論伺服器。常用選項：`--systemd`（建立開機自啟服務）、`--skip-models`、`--no-start`。完成後在 Fcitx5 設定中選擇 ZhiYin。
 
 ### macOS（Apple Silicon / Intel）
 
 **推薦：`.pkg` 安裝檔。** 下載 `ZhiYin-macos-<arch>-*.pkg` 雙擊安裝，會把程式裝到 `/Library/Application Support/ZhiYin`，並自動建置 Python 環境、下載模型與啟動背景服務。
 
-**備用：tar.gz 手動安裝。** 下載 `ZhiYin-v*-macos-<arch>.tar.gz` 解壓後執行 `bash install.sh`（或在 Finder 雙擊 `install_macos.command`，兩者是同一支腳本），需要登入自啟時加 `--launchagent`。注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
+**備用：tar.gz 手動安裝。** 下載 `ZhiYin-v*-macos-<arch>.tar.gz` 解壓後執行 `bash install.sh`（或在 Finder 雙擊 `install_macos.command`；tarball 根目錄這兩個檔案內容相同，原始檔是 `installers/install_macos.command`），需要登入自啟時加 `--launchagent`。注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
 
 ## 從原始碼安裝 / 打包（開發者）
 
@@ -79,8 +79,7 @@ cd ZhiYin
 
 - **Linux**：`bash scripts/setup_linux.sh`
 - **macOS**：`bash scripts/setup_macos.sh`（需要 Xcode Command Line Tools 編譯 kenlm）
-- **Windows（原生）**：`powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1`（需要 Python 3.10+ 在 PATH，或由 winget 代為安裝；kenlm 編譯失敗時改走下方 WSL2 路徑）
-- **Windows + WSL2（推薦的 Windows 開發路徑）**：在 WSL 內執行 `bash scripts/setup_wsl.sh`，再回 Windows 執行 portable 版內含的 `installers\windows_installer\setup.exe --wsl` 註冊 PIME 並以 WSL 模式啟動 daemon
+- **Windows（原生）**：`powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1`（需要 Python 3.10+ 在 PATH，或由 winget 代為安裝；若 kenlm 編譯失敗，請安裝 Microsoft C++ Build Tools 的「使用 C++ 的桌面開發」元件後重跑）
 
 - **Windows 註冊輸入法（原始碼安裝後）**：執行 `installers\windows_installer\setup.exe` 或 `install.bat`（兩者都會請求系統管理員權限）。
 - **重新打包三平台發行檔**：
@@ -91,7 +90,7 @@ cd ZhiYin
 ## 測試推論引擎
 
 ```bash
-# Linux / macOS / WSL
+# Linux / macOS
 .venv/bin/python scripts/cli_test.py --interactive
 ```
 
