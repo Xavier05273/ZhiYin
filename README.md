@@ -48,37 +48,54 @@ ZhiYin 的個人化原本需要時間累積；現在可直接接續微軟新注�
 
 ## 一鍵安裝
 
-可直接前往 [GitHub Releases](https://github.com/Xavier05273/ZhiYin/releases) 下載對應平台檔案：
+前往 [GitHub Releases 最新版](https://github.com/Xavier05273/ZhiYin/releases/latest) 下載對應平台與架構的檔案。第一次安裝會自動建立 Python 環境、下載大型模型權重並註冊輸入法，過程需要網路，請不要關閉安裝視窗。
 
-- **Windows (x64 / ARM64)**：下載 `ZhiYin-v*-win-x64-setup.exe` 或 `ZhiYin-v*-win-arm64-setup.exe` 雙擊安裝（或下載對應架構 `portable.zip` 解壓後執行 `installers\windows_installer\setup.exe`）。安裝完成後按 **`Win + Space`** 切換至 **ZhiYin** 即可使用（若要強制使用 WSL2 模式可執行 `setup.exe --wsl`）。
-- **Linux (x86_64 / ARM64)**：下載 `ZhiYin-v*-linux-x86_64.tar.gz` 或 `ZhiYin-v*-linux-arm64.tar.gz` 解壓後執行 `bash install.sh`（會自動部署 Fcitx5 插件並可加 `--systemd` 建立開機自啟服務）。
-- **macOS (Apple Silicon / Intel)**：下載 `ZhiYin-v*-macos-arm64.tar.gz` 或 `ZhiYin-v*-macos-x86_64.tar.gz`（或 `.pkg`）解壓後雙擊 `install_macos.command` 或執行 `bash install.sh`（可加 `--launchagent` 建立登入自啟）。
+架構選擇：Windows 看「設定 → 系統 → 關於 → 系統類型」；macOS 的 Apple Silicon 選 `arm64`、Intel 選 `x86_64`；Linux 可用 `uname -m` 確認。
+
+### Windows（x64 / ARM64）
+
+**推薦：直接執行安裝程式。** 下載 `ZhiYin-v*-win-<arch>-setup.exe` 雙擊安裝。它會安裝到 `%LocalAppData%\Programs\ZhiYin`，並自動設定 Python 環境、下載模型、安裝與註冊 PIME 輸入法。完成後按 **`Win + Space`** 切換至 **ZhiYin**。
+
+**進階：Portable 版。** 下載 `ZhiYin-v*-win-<arch>-portable.zip` 解壓後，執行內含的 `installers\windows_installer\setup.exe`（這個是註冊引導程式，不是上面的 Inno 安裝檔，兩者同名但不同）。若 kenlm 在原生 Windows 編譯失敗，在解壓目錄改執行 `installers\windows_installer\setup.exe --wsl`，強制以 WSL2 模式啟動推論伺服器。
+
+### Linux（x86_64 / ARM64）
+
+下載對應架構的 `ZhiYin-v*-linux-<arch>.tar.gz` 解壓，進入目錄執行 `bash install.sh`。它會建立 `.venv`、下載模型權重，部署 Fcitx5 插件（壓縮包內含預編譯 `.so` 時直接部署，沒有且系統有 Fcitx5 開發標頭時才編譯，兩者都沒有則只啟動背景 TCP 服務），並啟動推論伺服器。常用選項：`--systemd`（建立開機自啟服務）、`--skip-models`、`--no-start`。完成後在 Fcitx5 設定中選擇 ZhiYin。
+
+### macOS（Apple Silicon / Intel）
+
+**推薦：`.pkg` 安裝檔。** 下載 `ZhiYin-macos-<arch>-*.pkg` 雙擊安裝，會把程式裝到 `/Library/Application Support/ZhiYin`，並自動建置 Python 環境、下載模型與啟動背景服務。
+
+**備用：tar.gz 手動安裝。** 下載 `ZhiYin-v*-macos-<arch>.tar.gz` 解壓後執行 `bash install.sh`（或在 Finder 雙擊 `install_macos.command`，兩者是同一支腳本），需要登入自啟時加 `--launchagent`。注意：macOS 目前沒有系統輸入法前端，安裝完成後引擎以背景 TCP 服務（`127.0.0.1:18493`）運作，在系統輸入法選單不會看到 ZhiYin。
 
 ## 從原始碼安裝 / 打包（開發者）
 
 ```bash
 git clone https://github.com/Xavier05273/ZhiYin.git
 cd ZhiYin
-
-# 依平台建置 .venv 與下載模型權重 (Hugging Face: Ada0220/ZhiYin)
-bash scripts/setup_wsl.sh       # WSL2 (搭配 .venv/bin/python scripts/download_models.py)
-# bash scripts/setup_linux.sh   # Linux
-# bash scripts/setup_macos.sh   # macOS
-# .\scripts\setup_windows.ps1   # Windows
 ```
 
-- **Windows 註冊輸入法**：執行 `installers\windows_installer\setup.exe`（或 `install.bat`）。
+依平台執行對應的環境建置腳本（建立 `.venv`、安裝相依套件、下載模型權重）：
+
+- **Linux**：`bash scripts/setup_linux.sh`
+- **macOS**：`bash scripts/setup_macos.sh`（需要 Xcode Command Line Tools 編譯 kenlm）
+- **Windows（原生）**：`powershell -ExecutionPolicy Bypass -File scripts\setup_windows.ps1`（需要 Python 3.10+ 在 PATH，或由 winget 代為安裝；kenlm 編譯失敗時改走下方 WSL2 路徑）
+- **Windows + WSL2（推薦的 Windows 開發路徑）**：在 WSL 內執行 `bash scripts/setup_wsl.sh`，再回 Windows 執行 portable 版內含的 `installers\windows_installer\setup.exe --wsl` 註冊 PIME 並以 WSL 模式啟動 daemon
+
+- **Windows 註冊輸入法（原始碼安裝後）**：執行 `installers\windows_installer\setup.exe` 或 `install.bat`（兩者都會請求系統管理員權限）。
 - **重新打包三平台發行檔**：
-  - 產生 `dist/` 壓縮包：`python packaging/build_release.py`
-  - 重新編譯 Windows `setup.exe`：`powershell -ExecutionPolicy Bypass -File installers\windows_installer\build_setup.ps1`
+  - 產生 `dist/` 壓縮包：`python packaging/build_release.py`（大型權重預設不打包，安裝時才下載；要包含在包內加 `--include-models`）
+  - 重新編譯 portable 版內含的 Windows 引導程式 `setup.exe`：`powershell -ExecutionPolicy Bypass -File installers\windows_installer\build_setup.ps1`
+  - Windows 正式安裝檔（Inno Setup）由 GitHub Actions 以 `packaging/windows/ZhiYin.iss` 建置
 
 ## 測試推論引擎
 
 ```bash
-.venv/bin/python scripts/cli_test.py
-# 或進入互動模式
+# Linux / macOS / WSL
 .venv/bin/python scripts/cli_test.py --interactive
 ```
+
+Windows 原生環境則改用 `.\.venv\Scripts\python.exe scripts\cli_test.py --interactive`。
 
 ## License
 

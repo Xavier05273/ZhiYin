@@ -49,7 +49,7 @@ else
     echo "  [OK]      models/lm4_133m_0013_quant.bin"
 fi
 
-for f in reranker_full_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
+for f in reranker_full_kv_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
     if [ ! -f "$PKG_ROOT/models/$f" ]; then
         echo "  [MISSING] models/$f"
         MISSING=1

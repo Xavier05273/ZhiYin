@@ -41,7 +41,7 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not $SkipModels) {
     $LmPath = Join-Path $PkgRoot "models\lm4_133m_0013_quant.bin"
-    $OnnxPath = Join-Path $PkgRoot "models\reranker_full_int8.onnx"
+    $OnnxPath = Join-Path $PkgRoot "models\reranker_full_kv_int8.onnx"
     if ((-not (Test-Path $LmPath)) -or (-not (Test-Path $OnnxPath))) {
         Write-Host "[3/3] Downloading model weights..." -ForegroundColor Cyan
         & $VenvPython (Join-Path $ScriptDir "download_models.py")
