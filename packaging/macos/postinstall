@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# macOS .pkg postinstall script
+set -euo pipefail
+
+INSTALL_ROOT="/Library/Application Support/ZhiYin"
+TARGET_USER="${USER:-$(stat -f '%Su' /dev/console || true)}"
+USER_HOME=""
+if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ]; then
+    USER_HOME="$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory 2>/dev/null | awk '{print $2}' || true)"
+fi
+
+# Register .app if installed into /Library/Input Methods/ZhiYin.app
+if [ -d "/Library/Input Methods/ZhiYin.app" ]; then
+    xattr -cr "/Library/Input Methods/ZhiYin.app" 2>/dev/null || true
+    if command -v swift >/dev/null 2>&1; then
+        swift -e 'import Carbon; let url = URL(fileURLWithPath: "/Library/Input Methods/ZhiYin.app"); TISRegisterInputSource(url as CFURL)' 2>/dev/null || true
+    fi
+fi
+
+# Run setup as the console user if possible so .venv and models are owned by the user
+if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && [ -n "$USER_HOME" ]; then
+    chown -R "$TARGET_USER" "$INSTALL_ROOT" || true
+    su - "$TARGET_USER" -c "bash '$INSTALL_ROOT/scripts/setup_macos.sh'" || true
+fi
+
+exit 0

@@ -1,0 +1,176 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (without leading v)"
+        required: false
+        default: "1.0.0"
+
+jobs:
+  windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart('v') } else { "${{ inputs.version || '1.0.0' }}" }
+          "VERSION=$ver" >> $env:GITHUB_ENV
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y
+
+      - name: Build setup.exe bootstrapper
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File installers\windows_installer\build_setup.ps1
+
+      - name: Build Windows portable zip (${{ matrix.arch }})
+        shell: pwsh
+        run: python packaging/build_release.py --version "$env:VERSION" --platform windows --arch "${{ matrix.arch }}"
+
+      - name: Build Windows Inno Setup installer (${{ matrix.arch }})
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "/DArch=${{ matrix.arch }}" "/DMyAppVersion=$env:VERSION" packaging\windows\ZhiYin.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhiyin-windows-${{ matrix.arch }}
+          path: |
+            dist/ZhiYin-v*-win-${{ matrix.arch }}-portable.zip
+            dist/ZhiYin-v*-win-${{ matrix.arch }}-setup.exe
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version || '1.0.0' }}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Install Fcitx5 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ pkg-config libfcitx5core-dev libfcitx5utils-dev
+
+      - name: Build Fcitx5 plugin
+        run: |
+          cmake -S fcitx5_plugin -B fcitx5_build -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build fcitx5_build -j"$(nproc)"
+          DESTDIR="$PWD/fcitx5_stage" cmake --install fcitx5_build
+          mkdir -p "dist/fcitx5-${{ matrix.arch }}/addon" "dist/fcitx5-${{ matrix.arch }}/inputmethod"
+          cp fcitx5_stage/usr/lib/fcitx5/zhiyin.so "dist/fcitx5-${{ matrix.arch }}/"
+          cp fcitx5_stage/usr/share/fcitx5/addon/zhiyin.conf "dist/fcitx5-${{ matrix.arch }}/addon/"
+          cp fcitx5_stage/usr/share/fcitx5/inputmethod/zhiyin.conf "dist/fcitx5-${{ matrix.arch }}/inputmethod/"
+
+      - name: Build Linux tarball (${{ matrix.arch }})
+        run: |
+          python3 packaging/build_release.py \
+            --version "$VERSION" \
+            --platform linux \
+            --arch "${{ matrix.arch }}" \
+            --fcitx5-dir "dist/fcitx5-${{ matrix.arch }}"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhiyin-linux-${{ matrix.arch }}
+          path: dist/ZhiYin-v*-linux-${{ matrix.arch }}.tar.gz
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version || '1.0.0' }}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build macOS tarball (${{ matrix.arch }})
+        run: |
+          python3 packaging/build_release.py \
+            --version "$VERSION" \
+            --platform macos \
+            --arch "${{ matrix.arch }}"
+
+      - name: Build macOS .pkg (${{ matrix.arch }})
+        run: |
+          ZHIYIN_VERSION="$VERSION" ZHIYIN_ARCH="${{ matrix.arch }}" bash packaging/macos/build_pkg.sh
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zhiyin-macos-${{ matrix.arch }}
+          path: |
+            dist/ZhiYin-v*-macos-${{ matrix.arch }}.tar.gz
+            dist/ZhiYin-macos-${{ matrix.arch }}-*.pkg
+
+  release:
+    name: Publish GitHub Release
+    needs: [windows, linux, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ZhiYin Beta ${{ github.ref_name }}
+          prerelease: true
+          generate_release_notes: true
+          files: artifacts/*

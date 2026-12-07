@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+.venv/
+venv/
+
+# Large model weights (>100 MB, host on GitHub Releases or Hugging Face)
+models/*.bin
+models/*.onnx
+
+# Personal user memory database
+models/user_memory.db*
+
+# Generated local config
+pime_plugin/daemon_config.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+*.pid
+dist/

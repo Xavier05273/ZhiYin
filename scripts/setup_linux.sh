@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PKG_ROOT="$(dirname "$SCRIPT_DIR")"
+VENV_DIR="$PKG_ROOT/.venv"
+SKIP_MODELS=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --skip-models) SKIP_MODELS=1 ;;
+    esac
+done
+
+echo "[1/3] Checking system prerequisites (Linux)..."
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "Error: python3 is not installed." >&2
+    exit 1
+fi
+if ! command -v g++ >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+    echo "Warning: C++ compiler (g++/gcc) not found; kenlm installation may fail."
+    echo "  Debian/Ubuntu: sudo apt-get install -y build-essential python3-venv python3-dev zlib1g-dev libbz2-dev liblzma-dev"
+    echo "  Fedora/RHEL:   sudo dnf install -y gcc-c++ python3-devel zlib-devel bzip2-devel xz-devel"
+    echo "  Arch:          sudo pacman -S --needed base-devel python zlib bzip2 xz"
+fi
+
+echo "[2/3] Creating Python virtual environment and installing dependencies..."
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+    python3 -m venv "$VENV_DIR"
+fi
+"$VENV_DIR/bin/pip" install --upgrade pip
+"$VENV_DIR/bin/pip" install -r "$PKG_ROOT/requirements.txt"
+
+echo "[3/3] Checking model files..."
+HAS_LM=0
+if [ -f "$PKG_ROOT/models/lm4_133m_0013_quant.bin" ] || [ -f "$PKG_ROOT/models/lm5_133m_quant.bin" ]; then
+    HAS_LM=1
+fi
+
+MISSING=0
+if [ "$HAS_LM" -eq 0 ]; then
+    echo "  [MISSING] models/lm4_133m_0013_quant.bin"
+    MISSING=1
+else
+    echo "  [OK]      models/lm4_133m_0013_quant.bin"
+fi
+
+for f in reranker_full_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
+    if [ ! -f "$PKG_ROOT/models/$f" ]; then
+        echo "  [MISSING] models/$f"
+        MISSING=1
+    else
+        echo "  [OK]      models/$f"
+    fi
+done
+
+if [ "$MISSING" -eq 1 ] && [ "$SKIP_MODELS" -eq 0 ]; then
+    echo "Downloading missing model weights..."
+    "$VENV_DIR/bin/python" "$SCRIPT_DIR/download_models.py"
+fi
+
+echo ""
+echo "Linux setup complete!"
+echo "  Test CLI:     $VENV_DIR/bin/python $SCRIPT_DIR/cli_test.py --interactive"
+echo "  Start daemon: bash $SCRIPT_DIR/start_daemon.sh"
