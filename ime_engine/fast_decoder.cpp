@@ -47,11 +47,6 @@ inline uint32_t pack_syl_key(const char *body, int len, char tone) {
     return k;
 }
 
-inline uint64_t pack_cands_key(uint32_t syl_key, double fuzzy_penalty) {
-    uint32_t f_bits = static_cast<uint32_t>(std::lround(fuzzy_penalty * 100.0));
-    return (static_cast<uint64_t>(f_bits) << 32) | static_cast<uint64_t>(syl_key);
-}
-
 struct HistKey {
     lm::WordIndex ids[kMaxHistOrder];
     uint8_t len = 0;
@@ -249,8 +244,7 @@ class FastDecoder {
     // Returns (results, matched_end_idx). If matched_end_idx < N, caller appends keys_to_zhuyin(obs[k:]).
     std::pair<std::vector<std::pair<std::string, double>>, int> decode_all_with_fallback(
         const std::vector<std::string> &ctx,
-        const std::string &obs,
-        double fuzzy_penalty = 0.0) {
+        const std::string &obs) {
         const int N = static_cast<int>(obs.size());
         if (N == 0) return {{}, 0};
 
@@ -356,7 +350,7 @@ class FastDecoder {
                     end = i + L;
                 }
                 uint32_t syl_key = pack_syl_key(obs_ptr + i, L, tone_ch);
-                const CachedTaggedCands &tc = get_cands(syl_key, obs_ptr + i, L, tone_ch, fuzzy_penalty);
+                const CachedTaggedCands &tc = get_cands(syl_key, obs_ptr + i, L, tone_ch);
 
                 if (!use_vgd_ || !tc.exact_valid) {
                     if (tc.all.empty()) continue;
@@ -562,8 +556,8 @@ class FastDecoder {
     }
 
     const CachedTaggedCands &get_cands(uint32_t syl_key, const char *body_ptr, int body_len,
-                                       char tone_ch, double fuzzy_penalty) {
-        uint64_t cache_key = pack_cands_key(syl_key, fuzzy_penalty);
+                                       char tone_ch) {
+        uint64_t cache_key = syl_key;
         auto it = cands_cache_.find(cache_key);
         if (it != cands_cache_.end()) return it->second;
 
@@ -575,7 +569,7 @@ class FastDecoder {
         if (use_vgd_) {
             res.exact_valid = lex_.attr("is_exact_valid")(obs_body, tone_obj).cast<bool>();
             if (!res.exact_valid) {
-                py::list py_cands = lex_.attr("cands")(obs_body, tone_obj, topm_, fuzzy_penalty);
+                py::list py_cands = lex_.attr("cands")(obs_body, tone_obj, topm_);
                 for (auto item : py_cands) {
                     auto tup = item.cast<py::tuple>();
                     std::string ch = tup[0].cast<std::string>();
@@ -583,7 +577,7 @@ class FastDecoder {
                     res.all.push_back({vocab.Index(ch), std::move(ch), cost});
                 }
             } else {
-                py::tuple split = lex_.attr("tagged_cands")(obs_body, tone_obj, topm_, fuzzy_penalty);
+                py::tuple split = lex_.attr("tagged_cands")(obs_body, tone_obj, topm_);
                 auto fill_vec = [&](py::list lst, std::vector<Cand> &out) {
                     for (auto item : lst) {
                         auto tup = item.cast<py::tuple>();
@@ -597,7 +591,7 @@ class FastDecoder {
                 fill_vec(split[2].cast<py::list>(), res.far);
             }
         } else {
-            py::list py_cands = lex_.attr("cands")(obs_body, tone_obj, topm_, fuzzy_penalty);
+            py::list py_cands = lex_.attr("cands")(obs_body, tone_obj, topm_);
             for (auto item : py_cands) {
                 auto tup = item.cast<py::tuple>();
                 std::string ch = tup[0].cast<std::string>();
@@ -867,5 +861,5 @@ PYBIND11_MODULE(fast_decoder, m) {
         .def("update_personalization", &FastDecoder::update_personalization,
              py::arg("version"), py::arg("user_words"), py::arg("ngram_totals"), py::arg("ngram_counts"))
         .def("decode_all_with_fallback", &FastDecoder::decode_all_with_fallback,
-             py::arg("ctx"), py::arg("obs"), py::arg("fuzzy_penalty") = 0.0);
+             py::arg("ctx"), py::arg("obs"));
 }

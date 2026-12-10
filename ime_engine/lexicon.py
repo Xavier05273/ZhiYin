@@ -1,5 +1,5 @@
 """
-lexicon.py -- Precompilable Lexicon and WordTrie for fast IME startup.
+lexicon.py -- Precompilable Lexicon and TOCFL WordTrie for fast IME startup.
 """
 
 import json
@@ -105,13 +105,17 @@ class Lexicon:
         cls,
         char_file,
         reading_file=None,
-        word_char_file=None,
-        reading_dir=None,
-        text_file=None,
+        tocfl_char_file=None,
+        moe_dir=None,
+        text_corpus_file=None,
         max_text_lines=500000,
+        g2pw_lines=30000,
         min_freq=2,
         alpha=0.1,
     ):
+        import ctypes
+        import glob
+        import sys
         import jieba
         from pypinyin import Style, pinyin
 
@@ -123,11 +127,11 @@ class Lexicon:
         total = sum(cnt.values())
         lex.uni = {c: math.log(n / total) for c, n in cnt.items() if n >= min_freq}
 
-        # 1. Load reading whitelist (MONOPHONIC_CHARS.txt + POLYPHONIC_CHARS.txt)
-        reading_whitelist = defaultdict(set)
-        if reading_dir and os.path.isdir(reading_dir):
+        # 1. Load Taiwan MOE whitelist (MONOPHONIC_CHARS.txt + POLYPHONIC_CHARS.txt)
+        moe_whitelist = defaultdict(set)
+        if moe_dir and os.path.isdir(moe_dir):
             for fname in ("MONOPHONIC_CHARS.txt", "POLYPHONIC_CHARS.txt"):
-                fpath = os.path.join(reading_dir, fname)
+                fpath = os.path.join(moe_dir, fname)
                 if os.path.exists(fpath):
                     with open(fpath, encoding="utf-8") as f:
                         for line in f:
@@ -137,20 +141,75 @@ class Lexicon:
                             ch, zh = parts
                             if not CJK.fullmatch(ch):
                                 continue
-                            # Reading files use 1..5 at end; convert 1 -> ' ' (or no mark) for to_keys
+                            # G2PW format uses 1..5 at end; convert 1 -> ' ' (or no mark) for to_keys
                             if zh and zh[-1] in "12345":
                                 zh_norm = zh[:-1] + ("1" if zh[-1] == "1" else zh[-1])
                             else:
                                 zh_norm = zh
                             body, tone = to_keys(zh_norm)
                             if body:
-                                reading_whitelist[ch].add((body, tone))
+                                moe_whitelist[ch].add((body, tone))
 
         reads = defaultdict(float)
 
-        # 2. Word-segmented text statistics for real P(reading | char)
-        if text_file and os.path.exists(text_file):
-            with open(text_file, encoding="utf-8") as f:
+        # 2. Corpus reading statistics for real P(reading | char): prefer G2PW inference when available
+        used_g2pw = False
+        if text_corpus_file and os.path.exists(text_corpus_file) and moe_dir and os.path.exists(os.path.join(moe_dir, "g2pw.onnx")):
+            try:
+                for so_path in sorted(glob.glob(os.path.join(sys.prefix, "lib", "python*", "site-packages", "nvidia", "*", "lib", "*.so*"))):
+                    try:
+                        ctypes.CDLL(so_path, mode=ctypes.RTLD_GLOBAL)
+                    except OSError:
+                        pass
+                import onnxruntime as ort
+                from g2pw import G2PWConverter
+
+                use_cuda = "CUDAExecutionProvider" in ort.get_available_providers()
+                conv = G2PWConverter(
+                    model_dir=moe_dir,
+                    style="bopomofo",
+                    enable_non_tradional_chinese=True,
+                    use_cuda=use_cuda,
+                    batch_size=256,
+                )
+                used_g2pw = True
+                limit = g2pw_lines if g2pw_lines else max_text_lines
+                batch = []
+                processed = 0
+                with open(text_corpus_file, encoding="utf-8") as f:
+                    for idx, line in enumerate(f):
+                        if limit and idx >= limit:
+                            break
+                        s = line.strip()
+                        if not s:
+                            continue
+                        batch.append(s)
+                        if len(batch) >= 2000:
+                            for sent, zh_list in zip(batch, conv(batch)):
+                                for ch, zh in zip(sent, zh_list):
+                                    if zh and ch in lex.uni:
+                                        body, tone = to_keys(zh)
+                                        if body and (not moe_whitelist or ch not in moe_whitelist or (body, tone) in moe_whitelist[ch]):
+                                            reads[(body, tone, ch)] += 1.0
+                            processed += len(batch)
+                            batch.clear()
+                            if processed % 10000 == 0:
+                                print(f"  [G2PW] processed {processed} lines...", flush=True)
+                    if batch:
+                        for sent, zh_list in zip(batch, conv(batch)):
+                            for ch, zh in zip(sent, zh_list):
+                                if zh and ch in lex.uni:
+                                    body, tone = to_keys(zh)
+                                    if body and (not moe_whitelist or ch not in moe_whitelist or (body, tone) in moe_whitelist[ch]):
+                                        reads[(body, tone, ch)] += 1.0
+                        processed += len(batch)
+                print(f"  [G2PW] finished {processed} lines (use_cuda={use_cuda})", flush=True)
+            except Exception as exc:
+                print(f"  [G2PW] unavailable ({exc}), falling back to jieba+pypinyin", flush=True)
+                used_g2pw = False
+
+        if not used_g2pw and text_corpus_file and os.path.exists(text_corpus_file):
+            with open(text_corpus_file, encoding="utf-8") as f:
                 for idx, line in enumerate(f):
                     if max_text_lines and idx >= max_text_lines:
                         break
@@ -169,10 +228,10 @@ class Lexicon:
                             body, tone = to_keys(py_item[0])
                             if not body:
                                 continue
-                            if reading_whitelist and ch in reading_whitelist and (body, tone) not in reading_whitelist[ch]:
+                            if moe_whitelist and ch in moe_whitelist and (body, tone) not in moe_whitelist[ch]:
                                 continue
                             reads[(body, tone, ch)] += 1.0
-        elif reading_file and os.path.exists(reading_file):
+        elif not used_g2pw and reading_file and os.path.exists(reading_file):
             with open(reading_file, encoding="utf-8") as f:
                 for line in f:
                     d = json.loads(line)
@@ -183,13 +242,13 @@ class Lexicon:
                             if ch in lex.uni:
                                 reads[(cs[:-1], cs[-1], ch)] += 1.0
 
-        # Ensure all valid whitelist readings (or pypinyin fallback for chars outside the whitelist) exist
+        # Ensure all valid MOE readings (or pypinyin fallback for chars outside MOE) exist
         char_valid_readings = defaultdict(set)
         for (b, t, ch) in reads:
             char_valid_readings[ch].add((b, t))
         for ch in lex.uni:
-            if reading_whitelist and ch in reading_whitelist:
-                for b, t in reading_whitelist[ch]:
+            if moe_whitelist and ch in moe_whitelist:
+                for b, t in moe_whitelist[ch]:
                     char_valid_readings[ch].add((b, t))
             elif not char_valid_readings[ch]:
                 for rd in pinyin(ch, style=Style.BOPOMOFO, heteronym=True)[0]:
@@ -245,13 +304,13 @@ class Lexicon:
         return lex
 
     def _calibrate_reading_priors(self):
-        """Penalize ultra-rare/dialect chars with inflated single-reading priors and floor common chars' whitelist readings."""
+        """Penalize ultra-rare/dialect chars with inflated single-reading priors."""
         for body, lst in self.entries.items():
             self.entries[body] = [
                 (
                     t,
                     ch,
-                    (lp - 3.0) if (u := self.uni.get(ch, -20.0)) < -11.5 else (max(lp, -4.0) if u > -9.5 else lp),
+                    (lp - 3.0) if self.uni.get(ch, -20.0) < -11.5 else lp,
                 )
                 for t, ch, lp in lst
             ]
@@ -290,8 +349,8 @@ class Lexicon:
         self._syl_cache[key] = res
         return res
 
-    def all_costs(self, obs_body: str, obs_tone, fuzzy_penalty: float = 0.0):
-        key = (obs_body, obs_tone, fuzzy_penalty)
+    def all_costs(self, obs_body: str, obs_tone):
+        key = (obs_body, obs_tone)
         hit = self._all_cache.get(key)
         if hit is not None:
             return hit
@@ -302,19 +361,18 @@ class Lexicon:
                 tc = _tone_cost(obs_tone, tone, tb)
                 if tc is None:
                     continue
-                extra = fuzzy_penalty if (tb != obs_body or (obs_tone is not None and tone != obs_tone)) else 0.0
-                c = cost + tc + extra - lp
+                c = cost + tc - lp
                 if ch not in best or c < best[ch]:
                     best[ch] = c
         self._all_cache[key] = best
         return best
 
-    def cands(self, obs_body: str, obs_tone, topm: int, fuzzy_penalty: float = 0.0):
-        key = (obs_body, obs_tone, fuzzy_penalty)
+    def cands(self, obs_body: str, obs_tone, topm: int):
+        key = (obs_body, obs_tone)
         hit = self._cache.get(key)
         if hit is not None:
             return hit
-        best = self.all_costs(obs_body, obs_tone, fuzzy_penalty=fuzzy_penalty)
+        best = self.all_costs(obs_body, obs_tone)
         ranked = sorted(best.items(), key=lambda kv: kv[1] - self.uni[kv[0]])[:topm]
         self._cache[key] = ranked
         return ranked
@@ -332,10 +390,10 @@ class Lexicon:
             return (obs_body, obs_tone) in self.valid_syl_tones
         return obs_body in self.entries
 
-    def tagged_cands(self, obs_body: str, obs_tone, topm: int, fuzzy_penalty: float = 0.0):
+    def tagged_cands(self, obs_body: str, obs_tone, topm: int):
         """Return exact-match candidates as (core, [], [])."""
         self._ensure_vgd_index()
-        key = (obs_body, obs_tone, topm, fuzzy_penalty)
+        key = (obs_body, obs_tone, topm)
         hit = self._tagged_cache.get(key)
         if hit is not None:
             return hit

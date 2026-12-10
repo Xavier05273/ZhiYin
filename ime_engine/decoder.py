@@ -32,7 +32,8 @@ class Decoder:
         skip_t3_far=True,
         lm_path=None,
     ):
-        self.lm = lm
+        self._lm = lm
+        self.lm_path = lm_path
         self.lex = lex
         self.word_trie = word_trie
         self.sidecar = sidecar
@@ -46,7 +47,7 @@ class Decoder:
         self.t2_pen = t2_pen
         self.t3_pen = t3_pen
         self.skip_t3_far = skip_t3_far
-        self.nctx = lm.order - 1
+        self.nctx = (lm.order - 1) if lm is not None else 4
         self._fast = None
         if lm_path is not None:
             try:
@@ -68,6 +69,16 @@ class Decoder:
                 )
             except ImportError:
                 pass
+        if self._fast is None and self._lm is None and lm_path is not None:
+            self._lm = kenlm.Model(lm_path)
+            self.nctx = self._lm.order - 1
+
+    @property
+    def lm(self):
+        if self._lm is None and self.lm_path is not None:
+            self._lm = kenlm.Model(self.lm_path)
+            self.nctx = self._lm.order - 1
+        return self._lm
 
     def _blended_lm_logprob(self, st, hist, ch: str, out_state) -> float:
         lp_nat = self.lm.BaseScore(st, ch, out_state) * LN10
@@ -150,7 +161,7 @@ class Decoder:
             if self.sidecar is not None and self._fast.cached_version() != self.sidecar.version:
                 ver, u_words, ng_tot, ng_cnt = self.sidecar.export_for_fast_decoder()
                 self._fast.update_personalization(ver, u_words, ng_tot, ng_cnt)
-            results, matched_k = self._fast.decode_all_with_fallback(ctx, obs, 0.0)
+            results, matched_k = self._fast.decode_all_with_fallback(ctx, obs)
             if matched_k == 0:
                 return []
             if matched_k < N:
@@ -200,7 +211,7 @@ class Decoder:
                         if old is None or s > old[0]:
                             tgt[h2] = (s, text + ch, out)
 
-            # 2. Multi-character word arcs
+            # 2. Multi-character TOCFL word arcs
             if self.word_trie is not None:
                 word_arcs = self.find_word_arcs(obs, i)
                 for end, word, channel_cost, log_prior in word_arcs:

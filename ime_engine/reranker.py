@@ -3,12 +3,17 @@ reranker.py -- Pure NumPy + ONNX Runtime INT8 Neural Reranker Engine.
 No PyTorch runtime dependency required.
 """
 
+import os
 import re
 import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
 EOS_ID = 3
+# KV ONNX graph position embeddings cover 128 positions (0..127).
+# Probed boundary: ctx_len + cand_tokens - 1 > 128 makes session.run
+# raise a BroadcastIterator Fail. Guarded in rerank() before scoring.
+KV_MAX_POSITIONS = 128
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _NON_CJK_RE = re.compile(r"[^\u4e00-\u9fff]+")
 
@@ -25,8 +30,25 @@ class RerankerEngine:
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = num_threads
         opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        self.session = ort.InferenceSession(onnx_path, opts, providers=["CPUExecutionProvider"])
+        opt_path = f"{onnx_path}.opt.onnx"
+        load_path = onnx_path
+        if os.path.exists(opt_path) and os.path.getmtime(opt_path) >= os.path.getmtime(onnx_path):
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+            load_path = opt_path
+        else:
+            opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+            try:
+                opts.optimized_model_filepath = opt_path
+            except Exception:
+                pass
+        try:
+            self.session = ort.InferenceSession(load_path, opts, providers=["CPUExecutionProvider"])
+        except Exception:
+            if load_path != onnx_path:
+                opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                self.session = ort.InferenceSession(onnx_path, opts, providers=["CPUExecutionProvider"])
+            else:
+                raise
         input_names = {inp.name for inp in self.session.get_inputs()}
         self.use_kv_cache = "past_k" in input_names and "past_v" in input_names
         self._prefix_cache = {}
@@ -35,6 +57,18 @@ class RerankerEngine:
             self._n_layers = int(pk_shape[0]) if isinstance(pk_shape[0], int) else 8
             self._n_heads = int(pk_shape[2]) if isinstance(pk_shape[2], int) else 10
             self._head_dim = int(pk_shape[4]) if isinstance(pk_shape[4], int) else 64
+        self._warmup()
+
+    def _warmup(self):
+        try:
+            if self.use_kv_cache:
+                self._get_prefix_kv([EOS_ID])
+                self._prefix_cache.clear()
+            else:
+                p_ids = np.array([[EOS_ID]], dtype=np.int64)
+                self.session.run(None, {"input_ids": p_ids})
+        except Exception:
+            pass
 
     def _get_prefix_kv(self, ctx_ids):
         key = tuple(ctx_ids)
@@ -127,6 +161,13 @@ class RerankerEngine:
 
         cands_to_rerank = [x[0] for x in candidates_with_scores[:rerank_k]]
         kenlm_scores = [x[1] for x in candidates_with_scores[:rerank_k]]
+
+        # Pre-check: skip neural scoring when ctx + candidate tokens exceed
+        # the KV graph's position range instead of letting ONNX raise.
+        max_cand_tokens = max(
+            (len(self.tokenizer.encode(c).ids) for c in cands_to_rerank), default=0)
+        if len(ctx_ids) + max_cand_tokens - 1 > KV_MAX_POSITIONS:
+            return candidates_with_scores[0][0], True, candidates_with_scores
 
         if self.use_kv_cache:
             neural_scores = self._score_batch_kv(ctx_ids, cands_to_rerank)

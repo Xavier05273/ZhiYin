@@ -49,7 +49,7 @@ else
     echo "  [OK]      models/lm4_133m_0013_quant.bin"
 fi
 
-for f in reranker_full_kv_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
+for f in tokenizer.json lexicon.pkl word_trie.pkl; do
     if [ ! -f "$PKG_ROOT/models/$f" ]; then
         echo "  [MISSING] models/$f"
         MISSING=1
@@ -57,6 +57,15 @@ for f in reranker_full_kv_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
         echo "  [OK]      models/$f"
     fi
 done
+
+# Reranker: server.py prefers reranker_full_kv_int8.onnx (the file that
+# download_models.py fetches) and falls back to the legacy name. Accept either.
+if [ -f "$PKG_ROOT/models/reranker_full_kv_int8.onnx" ] || [ -f "$PKG_ROOT/models/reranker_full_int8.onnx" ]; then
+    echo "  [OK]      models/reranker_full_kv_int8.onnx (or legacy reranker_full_int8.onnx)"
+else
+    echo "  [MISSING] models/reranker_full_kv_int8.onnx"
+    MISSING=1
+fi
 
 if [ "$MISSING" -eq 1 ] && [ "$SKIP_MODELS" -eq 0 ]; then
     echo "Downloading missing model weights..."
@@ -68,7 +77,6 @@ echo "macOS setup complete!"
 echo "  Test CLI:     $VENV_DIR/bin/python $SCRIPT_DIR/cli_test.py --interactive"
 echo "  Start daemon: bash $SCRIPT_DIR/start_daemon.sh"
 echo ""
-echo "Note: PIME is a Windows-only input method framework. On macOS the frontend"
-echo "host is fcitx5-macos: build the ZhiYin plugin with"
+echo "Note: On macOS the frontend host is fcitx5-macos: build the ZhiYin plugin with"
 echo "  bash packaging/macos/build_fcitx5_plugin.sh --install"
 echo "Without fcitx5-macos, the inference engine runs via TCP (127.0.0.1:18493) or cli_test.py."

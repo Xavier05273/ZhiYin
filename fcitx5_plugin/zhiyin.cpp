@@ -28,7 +28,15 @@ namespace {
 
 constexpr int kDefaultPort = 18493;
 constexpr int kCandsPerPage = 9;
+// Hard safety cap only: with confidence-based prefix auto-commit active, the
+// composition area normally stays short and this is rarely reached.
 constexpr int kMaxSyllables = 24;
+
+// High-confidence prefix auto-commit (sliding window): when the decoder's
+// top1-top2 margin is large enough, commit the confident prefix while keeping
+// the tail syllable(s) in the composition area for continued typing.
+constexpr int kAutoCommitMinSyls = 4;    // never auto-commit shorter compositions
+constexpr double kAutoCommitMargin = 3.0; // top1-top2 log-score gap required to commit
 
 const std::unordered_set<char> kBodyKeys = {
     '1','2','5','8','9','0','-',
@@ -190,6 +198,20 @@ bool jsonGetBool(const std::string &json, const std::string &key, bool defaultVa
     if (json.compare(pos, 4, "true") == 0) return true;
     if (json.compare(pos, 5, "false") == 0) return false;
     return defaultVal;
+}
+
+double jsonGetNumber(const std::string &json, const std::string &key, double defaultVal = 0.0) {
+    std::string needle = "\"" + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return defaultVal;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return defaultVal;
+    ++pos;
+    skipWs(json, pos);
+    char *end = nullptr;
+    double v = std::strtod(json.c_str() + pos, &end);
+    if (end == json.c_str() + pos) return defaultVal;
+    return v;
 }
 
 std::vector<std::string> jsonGetStringArray(const std::string &json, const std::string &key) {
@@ -382,6 +404,7 @@ DaemonClient::DecodeResult DaemonClient::decode(const std::string &keys, const s
     if (r.ok) {
         r.candidates = jsonGetStringArray(resp, "candidates");
         r.rerankPending = jsonGetBool(resp, "rerank_pending", false);
+        r.margin = jsonGetNumber(resp, "margin", 0.0);
     }
     return r;
 }
@@ -495,8 +518,76 @@ void ZhiYinState::shiftPinnedDelete(int pos) {
 
 void ZhiYinState::flushPendingLearn() {
     if (!hasPendingLearn_) return;
+    // 2-second anti-pollution gate (mirrors PIME _flush_pending_learn):
+    // a commit followed quickly by more input is likely a correction, so the
+    // learn signal stays pending and is only sent once >= 2s have elapsed.
+    if (nowSeconds() - pendingLearnTs_ < 2.0) return;
     engine_->client().learnCommit(learnKeys_, learnText_, learnCtx_, learnOverride_);
     hasPendingLearn_ = false;
+}
+
+void ZhiYinState::maybeAutoCommitPrefix() {
+    if (selecting_ || !pendingKeys_.empty()) return;
+    int n = static_cast<int>(sylList_.size());
+    if (n < kAutoCommitMinSyls) return;
+    if (sylCursor_ != n) return;                  // only when the cursor is at the end
+    if (rerankPending_) return;                   // let reranking settle before committing
+    if (lastMargin_ < kAutoCommitMargin) return;  // decoder not confident enough
+    autoCommitPrefix(1);                          // keep the last syllable in the composition area
+}
+
+void ZhiYinState::autoCommitPrefix(int keepSyls) {
+    int n = static_cast<int>(sylList_.size());
+    int commitCount = n - keepSyls;
+    if (commitCount <= 0 || !pendingKeys_.empty() || selecting_) return;
+
+    std::string prefixKeys;
+    for (int i = 0; i < commitCount; ++i) prefixKeys += sylList_[i];
+
+    // Re-decode the prefix alone: candidate texts are whole-string results and
+    // cannot be safely truncated at a character boundary when multi-char words
+    // straddle the split point.
+    auto res = engine_->client().decode(prefixKeys, ctxText_, 9);
+    if (!res.ok || res.candidates.empty()) return;
+    std::string text = applyPinnedToText(res.candidates[0]);
+    if (text.empty()) return;
+
+    bool wasOverride = false;
+    for (const auto &kv : pinnedChars_) {
+        if (kv.first < commitCount) { wasOverride = true; break; }
+    }
+
+    ic_->commitString(text);
+
+    // Same lazy-learn path as a manual commit: 2s delayed write, Backspace-cancelable.
+    flushPendingLearn();
+    hasPendingLearn_ = true;
+    pendingLearnTs_ = nowSeconds();
+    learnKeys_ = prefixKeys;
+    learnText_ = text;
+    learnCtx_ = ctxText_;
+    learnOverride_ = wasOverride;
+
+    ctxText_ += text;
+    auto ctxChars = splitUtf8Chars(ctxText_);
+    if (ctxChars.size() > 24) {
+        std::string trimmed;
+        for (size_t i = ctxChars.size() - 24; i < ctxChars.size(); ++i) {
+            trimmed += ctxChars[i];
+        }
+        ctxText_ = std::move(trimmed);
+    }
+
+    sylList_.erase(sylList_.begin(), sylList_.begin() + commitCount);
+    std::map<int, std::string> nextPins;
+    for (const auto &kv : pinnedChars_) {
+        if (kv.first >= commitCount) nextPins[kv.first - commitCount] = kv.second;
+    }
+    pinnedChars_ = std::move(nextPins);
+    sylCursor_ -= commitCount;
+
+    runDecode();
+    updatePreeditAndCandidates();
 }
 
 void ZhiYinState::clearState(bool clearUI) {
@@ -508,6 +599,7 @@ void ZhiYinState::clearState(bool clearUI) {
     rerankPending_ = false;
     selecting_ = false;
     candTargetIdx_ = 0;
+    lastMargin_ = 0.0;
 
     if (clearUI) {
         ic_->inputPanel().reset();
@@ -525,15 +617,18 @@ void ZhiYinState::runDecode() {
     if (keys.empty()) {
         candidates_.clear();
         rerankPending_ = false;
+        lastMargin_ = 0.0;
         return;
     }
     auto res = engine_->client().decode(keys, ctxText_, 9);
     if (res.ok && !res.candidates.empty()) {
         candidates_ = std::move(res.candidates);
         rerankPending_ = res.rerankPending;
+        lastMargin_ = res.margin;
     } else {
         candidates_.clear();
         rerankPending_ = false;
+        lastMargin_ = 0.0;
     }
 }
 
@@ -674,6 +769,7 @@ void ZhiYinState::commitCurrent(bool /*fromEnter*/) {
     if (!keys.empty() && pendingKeys_.empty()) {
         flushPendingLearn();
         hasPendingLearn_ = true;
+        pendingLearnTs_ = nowSeconds();
         learnKeys_ = keys;
         learnText_ = text;
         learnCtx_ = ctxText_;
@@ -696,6 +792,14 @@ void ZhiYinState::commitCurrent(bool /*fromEnter*/) {
 void ZhiYinState::keyEvent(KeyEvent &keyEvent) {
     const Key &key = keyEvent.key();
     KeySym sym = key.sym();
+
+    // Lazy-flush pending learn on every key event (2s anti-pollution gate inside).
+    flushPendingLearn();
+
+    // 2-second anti-pollution filter: Backspace right after commit cancels learning.
+    if (sym == FcitxKey_BackSpace && !hasComp()) {
+        hasPendingLearn_ = false;
+    }
 
     // Track standalone Shift tap for Chinese/English toggle
     if (sym == FcitxKey_Shift_L || sym == FcitxKey_Shift_R) {
@@ -934,6 +1038,7 @@ void ZhiYinState::keyEvent(KeyEvent &keyEvent) {
                 ++sylCursor_;
                 pendingKeys_.clear();
                 runDecode();
+                maybeAutoCommitPrefix();
                 updatePreeditAndCandidates();
             }
             keyEvent.filterAndAccept();

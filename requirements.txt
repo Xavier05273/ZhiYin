@@ -1,4 +1,8 @@
 numpy>=1.26.0
 onnxruntime>=1.18.0
 tokenizers>=0.20.0
-kenlm @ https://github.com/kpu/kenlm/archive/master.zip
+# kpu/kenlm master cannot build against Python 3.13+ (removed private C-API:
+# _PyGC_FINALIZED, _PyGen_SetStopIterationValue, changed _PyLong_AsByteArray /
+# _PyDict_SetItem_KnownHash signatures). Pin to PR #473 "Add python 3.13 support"
+# head commit until upstream merges it; then switch back to kpu/kenlm master.zip.
+kenlm @ https://github.com/ming030890/kenlm/archive/9c09734c5e34bab5ee9002d0c9aa1f08785d33de.zip

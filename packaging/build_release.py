@@ -22,9 +22,9 @@ EXCLUDE_EXTS = {".pyc", ".pyo", ".pyd", ".so", ".log", ".pid"}
 EXCLUDE_FILES = {"daemon_config.json", ".DS_Store", "Thumbs.db"}
 
 PLATFORM_SCRIPTS = {
-    "windows": {"setup_windows.ps1", "start_daemon.ps1", "stop_daemon.ps1", "download_models.py"},
-    "linux": {"setup_linux.sh", "start_daemon.sh", "stop_daemon.sh", "build_fast_decoder.sh", "download_models.py"},
-    "macos": {"setup_macos.sh", "start_daemon.sh", "stop_daemon.sh", "build_fast_decoder.sh", "download_models.py"},
+    "windows": {"setup_windows.ps1", "start_daemon.ps1", "stop_daemon.ps1", "download_models.py", "cli_test.py"},
+    "linux": {"setup_linux.sh", "start_daemon.sh", "stop_daemon.sh", "build_fast_decoder.sh", "download_models.py", "cli_test.py"},
+    "macos": {"setup_macos.sh", "start_daemon.sh", "stop_daemon.sh", "build_fast_decoder.sh", "download_models.py", "cli_test.py"},
 }
 
 ARCH_ALIASES = {

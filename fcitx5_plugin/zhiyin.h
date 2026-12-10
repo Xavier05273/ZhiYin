@@ -29,6 +29,7 @@ public:
         bool ok = false;
         std::vector<std::string> candidates;
         bool rerankPending = false;
+        double margin = 0.0;  // top1-top2 decoder confidence gap (server-computed)
     };
 
     DecodeResult decode(const std::string &keys, const std::string &ctx, int topN = 9);
@@ -78,6 +79,8 @@ private:
     void shiftPinnedInsert(int pos);
     void shiftPinnedDelete(int pos);
     void flushPendingLearn();
+    void maybeAutoCommitPrefix();
+    void autoCommitPrefix(int keepSyls);
 
     ZhiYinEngine *engine_;
     InputContext *ic_;
@@ -97,10 +100,12 @@ private:
     int candTargetIdx_ = 0;
 
     bool hasPendingLearn_ = false;
+    double pendingLearnTs_ = 0.0;   // steady-clock ts of last commit (2s anti-pollution gate)
     std::string learnKeys_;
     std::string learnText_;
     std::string learnCtx_;
     bool learnOverride_ = false;
+    double lastMargin_ = 0.0;       // top1-top2 margin from latest decode (auto-commit trigger)
 };
 
 class ZhiYinEngine final : public InputMethodEngineV2 {

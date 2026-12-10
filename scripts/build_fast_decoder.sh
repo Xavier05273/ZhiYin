@@ -7,6 +7,9 @@ IME_DIR="$PKG_ROOT/ime_engine"
 
 if [ -x "$PKG_ROOT/.venv/bin/python" ]; then
     PY="$PKG_ROOT/.venv/bin/python"
+elif [ -n "${NEURAL_IME_VENV:-}" ] && [ -x "$NEURAL_IME_VENV/bin/python" ]; then
+    # Explicit override for dev machines that keep the venv elsewhere.
+    PY="$NEURAL_IME_VENV/bin/python"
 else
     PY="$(command -v python3)"
 fi

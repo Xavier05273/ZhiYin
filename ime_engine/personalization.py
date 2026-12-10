@@ -1,7 +1,8 @@
 """
 personalization.py -- Sidecar Personalization Engine (SQLite WAL + in-memory cache).
 Modules:
-  1. user_lexicon & user_ngrams (with KenLM linear interpolation & daily time decay)
+  1. user_lexicon & user_ngrams (KenLM linear interpolation; time decay on both:
+     n-grams via daily batch, lexicon via last_used half-life applied at lookup)
   2. key_confusion (implicit correction mining with EMA & sample_count >= 5 gate)
   3. session_stats (sliding-window override rate -> adaptive Confidence Gating theta)
 """
@@ -45,13 +46,18 @@ class PersonalizationSidecar:
 
         # In-memory caches
         self.user_lexicon = defaultdict(dict)  # tuple((body, tone), ...) -> {word: freq}
-        self.pinned_words = set()  # (syl_tuple, word) manually imported; never decay-pruned
+        self.pinned_words = set()  # (syl_tuple, word) manually imported; exempt from time decay
         self.word_sources = {}  # (syl_tuple, word) -> import source label ('' = learned in-app)
         self.corrections_lexicon = {}  # tuple((body, tone), ...) -> {word: bonus}
         self.blocked_words = set()
         self.ngrams = defaultdict(lambda: defaultdict(float))  # ctx_str -> {target_ch: count}
         self.ctx_totals = defaultdict(float)  # ctx_str -> total_count
+        self.lex_last_used = {}  # (syl_tuple, word) -> last-used unix ts (time decay source)
         self.key_confusion = {}  # (typed_key, intended_key) -> [error_ema, sample_count]
+
+        # Lexicon time-decay half-life in days; matches the ~34d half-life of the
+        # daily n-gram batch decay (0.98/day). Words fade unless re-confirmed.
+        self.lexicon_decay_half_life_days = 30.0
 
         # Session adaptive gating stats (in-memory only, resets to 3.5 on restart)
         self.override_window = deque(maxlen=200)
@@ -128,12 +134,13 @@ class PersonalizationSidecar:
 
     def _load_all(self):
         with self._connect() as conn:
-            for word, zseq, freq, pinned, source in conn.execute(
-                "SELECT word, zhuyin_seq, freq, pinned, source FROM user_lexicon"
+            for word, zseq, freq, last_used, pinned, source in conn.execute(
+                "SELECT word, zhuyin_seq, freq, last_used, pinned, source FROM user_lexicon"
             ):
                 key = tuple(tuple(p.split(":")) for p in zseq.split("|") if ":" in p)
                 if key:
                     self.user_lexicon[key][word] = freq
+                    self.lex_last_used[(key, word)] = last_used
                     if pinned:
                         self.pinned_words.add((key, word))
                     if source:
@@ -148,6 +155,21 @@ class PersonalizationSidecar:
             ):
                 self.key_confusion[(tk, ik)] = [ema, sc]
 
+    def _lexicon_decay(self, last_used: float, now: float) -> float:
+        """Multiplicative time-decay factor in (0, 1] based on days since last use."""
+        if not last_used or last_used <= 0:
+            return 0.0
+        days = max(0.0, now - float(last_used)) / 86400.0
+        return 0.5 ** (days / self.lexicon_decay_half_life_days)
+
+    def _effective_freq(self, syl_tuple, word, freq, now) -> float:
+        """Decay-adjusted freq at lookup. Pinned (manually imported)
+        phrases are exempt: the user curated them deliberately, so they
+        must not fade just because they were not typed recently."""
+        if (syl_tuple, word) in self.pinned_words:
+            return float(freq)
+        return freq * self._lexicon_decay(self.lex_last_used.get((syl_tuple, word), 0.0), now)
+
     def _maybe_daily_decay(self):
         now = time.time()
         with self._connect() as conn:
@@ -156,11 +178,32 @@ class PersonalizationSidecar:
             if now - last_decay >= 86400.0:
                 conn.execute("UPDATE user_ngrams SET count = count * 0.98")
                 conn.execute("DELETE FROM user_ngrams WHERE count < 0.05")
+
+                # Prune user_lexicon rows whose decayed influence is negligible,
+                # so the DB and in-memory cache stay bounded over time.
+                stale = [
+                    (word, zseq)
+                    for word, zseq, freq, lu, pinned in conn.execute(
+                        "SELECT word, zhuyin_seq, freq, last_used, pinned FROM user_lexicon"
+                    )
+                    if not pinned and freq * self._lexicon_decay(lu, now) < 0.25
+                ]
+                if stale:
+                    conn.executemany(
+                        "DELETE FROM user_lexicon WHERE word = ? AND zhuyin_seq = ?", stale
+                    )
+
                 conn.execute(
                     "INSERT OR REPLACE INTO meta(key, value) VALUES('last_decay', ?)",
                     (str(now),),
                 )
                 with self.lock:
+                    for word, zseq in stale:
+                        key = tuple(tuple(p.split(":")) for p in zseq.split("|") if ":" in p)
+                        bucket = self.user_lexicon.get(key)
+                        if bucket and word in bucket:
+                            del bucket[word]
+                        self.lex_last_used.pop((key, word), None)
                     self.ngrams.clear()
                     self.ctx_totals.clear()
                     for ctx, ch, cnt in conn.execute("SELECT context, target_char, count FROM user_ngrams"):
@@ -188,7 +231,8 @@ class PersonalizationSidecar:
     # ---- Module 1: User Lexicon & N-gram Cache LM ----
 
     def lookup_user_words(self, syl_tuple):
-        """Return [(word, bonus_score)] from user_lexicon (freq >= 2) and corrections.pkl."""
+        """Return [(word, bonus_score)] from user_lexicon (freq >= 2, decay-aware) and corrections.pkl."""
+        now = time.time()
         with self.lock:
             merged = {}
             bucket = self.user_lexicon.get(syl_tuple)
@@ -196,8 +240,12 @@ class PersonalizationSidecar:
                 for w, freq in bucket.items():
                     if w in self.blocked_words:
                         continue
-                    if freq >= 2 or (syl_tuple, w) in self.pinned_words:
-                        merged[w] = 1.5 + min(4.0, math.log1p(freq))
+                    if freq < 2 and (syl_tuple, w) not in self.pinned_words:
+                        continue
+                    eff = self._effective_freq(syl_tuple, w, freq, now)
+                    if eff < 1.0:
+                        continue
+                    merged[w] = 1.5 + min(4.0, math.log1p(eff))
             corr_bucket = self.corrections_lexicon.get(syl_tuple)
             if corr_bucket:
                 for w, bonus in corr_bucket.items():
@@ -247,6 +295,7 @@ class PersonalizationSidecar:
 
     def export_for_fast_decoder(self):
         """Snapshot user lexicon, corrections, and n-grams under a single lock for C++ FastDecoder sync."""
+        now = time.time()
         with self.lock:
             merged_words = {}  # (syl_key_str, word) -> bonus
             for syl_tuple, bucket in self.user_lexicon.items():
@@ -256,11 +305,15 @@ class PersonalizationSidecar:
                 for w, freq in bucket.items():
                     if w in self.blocked_words:
                         continue
-                    if freq >= 2 or (syl_tuple, w) in self.pinned_words:
-                        bonus = 1.5 + min(4.0, math.log1p(freq))
-                        k = (syl_key, w)
-                        if k not in merged_words or bonus > merged_words[k]:
-                            merged_words[k] = bonus
+                    if freq < 2 and (syl_tuple, w) not in self.pinned_words:
+                        continue
+                    eff = self._effective_freq(syl_tuple, w, freq, now)
+                    if eff < 1.0:
+                        continue
+                    bonus = 1.5 + min(4.0, math.log1p(eff))
+                    k = (syl_key, w)
+                    if k not in merged_words or bonus > merged_words[k]:
+                        merged_words[k] = bonus
             for syl_tuple, bucket in self.corrections_lexicon.items():
                 if not bucket:
                     continue
@@ -301,11 +354,11 @@ class PersonalizationSidecar:
     def import_user_phrases(self, entries, source="ms-bopomofo"):
         """Import manually curated (word, syl_tuple) phrases as pinned entries.
 
-        Pinned entries are exempt from the freq>=2 visibility gate decay
-        in newer builds and survive until the same source is re-imported
-        without them (mirroring deletions in the source IME). Entries
-        learned in-app (source='') are never touched. Blocked words are
-        skipped. Returns a stats dict.
+        Pinned entries are exempt from time decay / pruning and stay
+        visible regardless of age; they are removed only when the same
+        source is re-imported without them (mirroring deletions in the
+        source IME). Entries learned in-app (source='') are never
+        touched. Blocked words are skipped. Returns a stats dict.
         """
         now = time.time()
         norm = []
@@ -332,6 +385,7 @@ class PersonalizationSidecar:
                     del bucket[word]
                 self.pinned_words.discard((syl_tuple, word))
                 self.word_sources.pop((syl_tuple, word), None)
+                self.lex_last_used.pop((syl_tuple, word), None)
             stats["removed_stale"] = len(stale)
             for syl_tuple, word in norm:
                 if word in self.blocked_words:
@@ -339,6 +393,7 @@ class PersonalizationSidecar:
                     continue
                 freq = max(self.user_lexicon.get(syl_tuple, {}).get(word, 0), self.IMPORT_BASE_FREQ)
                 self.user_lexicon[syl_tuple][word] = freq
+                self.lex_last_used[(syl_tuple, word)] = now
                 self.pinned_words.add((syl_tuple, word))
                 self.word_sources[(syl_tuple, word)] = source
                 zseq = "|".join(f"{b}:{t}" for b, t in syl_tuple)
@@ -413,6 +468,7 @@ class PersonalizationSidecar:
                 syl_tuple = tuple(syls)
                 inc = 2 if was_override else 1
                 self.user_lexicon[syl_tuple][text] = self.user_lexicon[syl_tuple].get(text, 0) + inc
+                self.lex_last_used[(syl_tuple, text)] = now
                 zseq = "|".join(f"{b}:{t}" for b, t in syl_tuple)
                 ops.append((
                     """

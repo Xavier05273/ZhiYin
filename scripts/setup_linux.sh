@@ -45,7 +45,7 @@ else
     echo "  [OK]      models/lm4_133m_0013_quant.bin"
 fi
 
-for f in reranker_full_kv_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
+for f in tokenizer.json lexicon.pkl word_trie.pkl; do
     if [ ! -f "$PKG_ROOT/models/$f" ]; then
         echo "  [MISSING] models/$f"
         MISSING=1
@@ -53,6 +53,15 @@ for f in reranker_full_kv_int8.onnx tokenizer.json lexicon.pkl word_trie.pkl; do
         echo "  [OK]      models/$f"
     fi
 done
+
+# Reranker: server.py prefers reranker_full_kv_int8.onnx (the file that
+# download_models.py fetches) and falls back to the legacy name. Accept either.
+if [ -f "$PKG_ROOT/models/reranker_full_kv_int8.onnx" ] || [ -f "$PKG_ROOT/models/reranker_full_int8.onnx" ]; then
+    echo "  [OK]      models/reranker_full_kv_int8.onnx (or legacy reranker_full_int8.onnx)"
+else
+    echo "  [MISSING] models/reranker_full_kv_int8.onnx"
+    MISSING=1
+fi
 
 if [ "$MISSING" -eq 1 ] && [ "$SKIP_MODELS" -eq 0 ]; then
     echo "Downloading missing model weights..."
