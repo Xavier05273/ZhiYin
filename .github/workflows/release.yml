@@ -118,12 +118,15 @@ jobs:
           curl -fsSL -o .tmp/kenlm.zip "$KENLM_URL"
           unzip -q .tmp/kenlm.zip -d .tmp
 
-      - name: Build kenlm wheels (cp312 + cp313, manylinux)
+      - name: Build kenlm wheels (cp312 + cp313)
         env:
           CIBW_BUILD: "cp312-* cp313-*"
-          CIBW_ARCHS_LINUX: "${{ matrix.cibw_arch }}"
-          CIBW_MANYLINUX_X86_64_IMAGE: "manylinux2014_x86_64"
-          CIBW_MANYLINUX_AARCH64_IMAGE: "manylinux2014_aarch64"
+          # Native runner per arch (ubuntu-24.04 / ubuntu-24.04-arm): build
+          # directly, no Docker/manylinux container needed. Wheels are tagged
+          # linux_<arch> by cibuildwheel; glibc 2.39 on the runner is newer
+          # than manylinux_2_28, so they remain compatible with mainstream
+          # distros (Debian 12+/Ubuntu 22.04+).
+          CIBW_ARCHS_LINUX: "auto"
           CIBW_TEST_COMMAND: 'python -c "import kenlm"'
         run: |
           python3 -m venv .tmp/cibw-env
