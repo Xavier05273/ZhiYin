@@ -80,13 +80,18 @@ else
     echo "[0/4] 使用本地專案目錄: $PKG_ROOT"
 fi
 
-# 2. 自動安裝系統相依套件 (python3, venv, 編譯器與壓縮函式庫)
+# 2. 自動安裝系統相依套件 (python3, venv；僅在沒有內附預編譯 wheel 時才需要編譯器工具鏈)
+HAVE_WHEELHOUSE=0
+if compgen -G "$PKG_ROOT/wheelhouse/*.whl" >/dev/null 2>&1; then
+    HAVE_WHEELHOUSE=1
+fi
+
 if [ "$SKIP_DEPS" -eq 0 ]; then
     NEED_DEPS=0
     if ! command -v python3 >/dev/null 2>&1 || ! python3 -m venv --help >/dev/null 2>&1; then
         NEED_DEPS=1
     fi
-    if ! command -v g++ >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+    if [ "$HAVE_WHEELHOUSE" -eq 0 ] && ! command -v g++ >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
         NEED_DEPS=1
     fi
 
@@ -99,13 +104,28 @@ if [ "$SKIP_DEPS" -eq 0 ]; then
 
         if command -v apt-get >/dev/null 2>&1; then
             $SUDO apt-get update
-            $SUDO apt-get install -y build-essential python3 python3-venv python3-dev zlib1g-dev libbz2-dev liblzma-dev
+            if [ "$HAVE_WHEELHOUSE" -eq 1 ]; then
+                $SUDO apt-get install -y python3 python3-venv
+            else
+                $SUDO apt-get install -y build-essential python3 python3-venv python3-dev zlib1g-dev libbz2-dev liblzma-dev
+            fi
         elif command -v dnf >/dev/null 2>&1; then
-            $SUDO dnf install -y gcc-c++ python3 python3-devel zlib-devel bzip2-devel xz-devel
+            if [ "$HAVE_WHEELHOUSE" -eq 1 ]; then
+                $SUDO dnf install -y python3
+            else
+                $SUDO dnf install -y gcc-c++ python3 python3-devel zlib-devel bzip2-devel xz-devel
+            fi
         elif command -v pacman >/dev/null 2>&1; then
-            $SUDO pacman -S --needed --noconfirm base-devel python zlib bzip2 xz
+            if [ "$HAVE_WHEELHOUSE" -eq 1 ]; then
+                $SUDO pacman -S --needed --noconfirm python
+            else
+                $SUDO pacman -S --needed --noconfirm base-devel python zlib bzip2 xz
+            fi
         else
-            echo "Warning: 無法識別的套件管理器，請手動確認已安裝 python3、python3-venv、g++ 與 zlib/bz2/lzma 開發標頭檔。"
+            echo "Warning: 無法識別的套件管理器，請手動確認已安裝 python3 與 python3-venv。"
+            if [ "$HAVE_WHEELHOUSE" -eq 0 ]; then
+                echo "  (未偵測到內附 wheel：從原始碼編譯 kenlm 還需要 g++ 與 zlib/bz2/lzma 開發標頭檔。)"
+            fi
         fi
     else
         echo "[1/4] 系統相依套件已就緒。"

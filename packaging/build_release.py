@@ -138,6 +138,12 @@ def build_linux_tar(
                     rel = p.relative_to(fcitx5_dir).as_posix()
                     _add_tar_file(tf, p, f"{root_name}/fcitx5/{rel}", executable=(p.suffix == ".so"))
 
+        # Prebuilt wheels (kenlm and any other bundled deps) for offline install.
+        wheelhouse = PKG_ROOT / "wheelhouse"
+        if wheelhouse.is_dir():
+            for p in sorted(wheelhouse.glob("*.whl")):
+                _add_tar_file(tf, p, f"{root_name}/wheelhouse/{p.name}")
+
         install_sh = PKG_ROOT / "installers" / "install_linux.sh"
         if install_sh.is_file():
             _add_tar_file(tf, install_sh, f"{root_name}/install.sh", executable=True)

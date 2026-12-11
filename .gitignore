@@ -17,6 +17,11 @@ models/user_memory.db*
 # Generated local config
 pime_plugin/daemon_config.json
 
+# Local wheel-build / offline-install test artifacts (CI generates wheelhouse/ at build time)
+.tmp/
+.venv-wheeltest/
+wheelhouse/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

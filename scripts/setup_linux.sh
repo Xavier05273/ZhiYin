@@ -6,6 +6,14 @@ PKG_ROOT="$(dirname "$SCRIPT_DIR")"
 VENV_DIR="$PKG_ROOT/.venv"
 SKIP_MODELS=0
 
+# Prebuilt wheels bundled with the release tarball (see packaging/build_release.py).
+# When present, dependencies install offline with zero compilation.
+WHEELHOUSE="$PKG_ROOT/wheelhouse"
+HAVE_WHEELS=0
+if compgen -G "$WHEELHOUSE/*.whl" >/dev/null 2>&1; then
+    HAVE_WHEELS=1
+fi
+
 for arg in "$@"; do
     case "$arg" in
         --skip-models) SKIP_MODELS=1 ;;
@@ -17,7 +25,7 @@ if ! command -v python3 >/dev/null 2>&1; then
     echo "Error: python3 is not installed." >&2
     exit 1
 fi
-if ! command -v g++ >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+if [ "$HAVE_WHEELS" -eq 0 ] && ! command -v g++ >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
     echo "Warning: C++ compiler (g++/gcc) not found; kenlm installation may fail."
     echo "  Debian/Ubuntu: sudo apt-get install -y build-essential python3-venv python3-dev zlib1g-dev libbz2-dev liblzma-dev"
     echo "  Fedora/RHEL:   sudo dnf install -y gcc-c++ python3-devel zlib-devel bzip2-devel xz-devel"
@@ -28,8 +36,29 @@ echo "[2/3] Creating Python virtual environment and installing dependencies..."
 if [ ! -x "$VENV_DIR/bin/python" ]; then
     python3 -m venv "$VENV_DIR"
 fi
-"$VENV_DIR/bin/pip" install --upgrade pip
-"$VENV_DIR/bin/pip" install -r "$PKG_ROOT/requirements.txt"
+"$VENV_DIR/bin/pip" install --upgrade pip || echo "  Warning: pip upgrade failed (offline?); continuing with the bundled pip."
+
+# requirements.txt minus the kenlm source-URL pin. kenlm is installed separately
+# (from wheelhouse when a matching wheel exists) so that --no-index installs
+# never fall back to compiling it from source.
+req_no_kenlm() { grep -Ev '^[[:space:]]*kenlm[[:space:]]*@' "$PKG_ROOT/requirements.txt"; }
+
+if [ "$HAVE_WHEELS" -eq 1 ]; then
+    echo "      wheelhouse/ detected; trying offline install first (no compilation)..."
+    if "$VENV_DIR/bin/pip" install --no-index --find-links "$WHEELHOUSE" \
+            -r <(req_no_kenlm) kenlm; then
+        echo "      Offline install from wheelhouse succeeded."
+    else
+        echo "      Wheelhouse incomplete for this environment; falling back to network install."
+        "$VENV_DIR/bin/pip" install -r <(req_no_kenlm)
+        if ! "$VENV_DIR/bin/pip" install --no-index --find-links "$WHEELHOUSE" kenlm; then
+            echo "      No bundled kenlm wheel for this Python version; installing from source URL (will compile)."
+            "$VENV_DIR/bin/pip" install -r "$PKG_ROOT/requirements.txt"
+        fi
+    fi
+else
+    "$VENV_DIR/bin/pip" install -r "$PKG_ROOT/requirements.txt"
+fi
 
 echo "[3/3] Checking model files..."
 HAS_LM=0
