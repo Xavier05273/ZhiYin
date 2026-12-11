@@ -70,8 +70,10 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            cibw_arch: x86_64
           - arch: arm64
             runner: ubuntu-24.04-arm
+            cibw_arch: aarch64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -99,6 +101,35 @@ jobs:
           cp fcitx5_stage/usr/lib/fcitx5/zhiyin.so "dist/fcitx5-${{ matrix.arch }}/"
           cp fcitx5_stage/usr/share/fcitx5/addon/zhiyin.conf "dist/fcitx5-${{ matrix.arch }}/addon/"
           cp fcitx5_stage/usr/share/fcitx5/inputmethod/zhiyin.conf "dist/fcitx5-${{ matrix.arch }}/inputmethod/"
+
+      # Prebuilt kenlm wheels (cp312 + cp313) are bundled into the tarball's
+      # wheelhouse/ so users never compile from source. Only kenlm needs a
+      # self-built wheel: numpy/onnxruntime/tokenizers all publish official
+      # manylinux wheels for these targets (tokenizers via cp310-abi3).
+      # musl/Alpine is intentionally skipped: kenlm links against glibc system
+      # libraries and would need a separate musl toolchain; every supported
+      # distro (Debian 13 / Ubuntu 24.04+ / Fedora) is glibc-based and covered
+      # by the manylinux containers below.
+      - name: Fetch pinned kenlm source
+        run: |
+          mkdir -p .tmp
+          KENLM_URL="$(grep -E '^[[:space:]]*kenlm[[:space:]]*@' requirements.txt | sed -E 's/^[[:space:]]*kenlm[[:space:]]*@[[:space:]]*//')"
+          test -n "$KENLM_URL"
+          curl -fsSL -o .tmp/kenlm.zip "$KENLM_URL"
+          unzip -q .tmp/kenlm.zip -d .tmp
+
+      - name: Build kenlm wheels (cp312 + cp313, manylinux)
+        env:
+          CIBW_BUILD: "cp312-* cp313-*"
+          CIBW_ARCHS_LINUX: "${{ matrix.cibw_arch }}"
+          CIBW_MANYLINUX_X86_64_IMAGE: "manylinux_2_28"
+          CIBW_MANYLINUX_AARCH64_IMAGE: "manylinux_2_28_aarch64"
+          CIBW_TEST_COMMAND: 'python -c "import kenlm"'
+        run: |
+          python3 -m venv .tmp/cibw-env
+          .tmp/cibw-env/bin/pip install --quiet cibuildwheel
+          cd .tmp/kenlm-*
+          ../cibw-env/bin/cibuildwheel --platform linux --output-dir "$GITHUB_WORKSPACE/wheelhouse"
 
       - name: Build Linux tarball (${{ matrix.arch }})
         run: |
