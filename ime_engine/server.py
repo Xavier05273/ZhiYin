@@ -147,30 +147,39 @@ class IMEEngine:
         return {"ok": True, "ready": False, "candidates": []}
 
     def import_ms_lexicon(self, path=None, dry_run=False):
-        """Import Microsoft Bopomofo manual phrases (TCEUDP.UPT / exported .txt).
+        """Import Microsoft Bopomofo stores (TCEUDP.UPT manual phrases and/or
+        TCHFTL.DAT auto-learned words; exported .txt/.dat also accepted).
 
-        With no path, the default per-user TCEUDP.UPT location is
-        auto-detected. dry_run parses and reports without touching the DB.
+        With no path, every default-location store is imported. dry_run
+        parses and reports without touching the DB.
         """
-        from ime_engine.ms_lexicon_import import find_default_ms_files, load_phrase_file
+        from ime_engine.ms_lexicon_import import find_default_phrase_stores, load_phrase_file
 
         if not path:
-            found = find_default_ms_files()
+            found = find_default_phrase_stores()
             if not found:
-                return {"ok": False, "error": "no TCEUDP.UPT found in default locations", "candidates": []}
-            path = found[0]
-        entries, stats, fp, source = load_phrase_file(path)
-        sample = [
-            [w, keys_to_zhuyin("".join(b + t for b, t in syls))]
-            for w, syls in entries[:5]
-        ]
-        if dry_run:
-            return {"ok": True, "dry_run": True, "path": path, "stats": stats, "sample": sample}
-        with self.decode_lock:
-            result = self.sidecar.import_user_phrases(entries, source=source)
-        self.sidecar.set_meta("ms_import_fp:" + source, fp)
-        self.rerank_cache.clear()
-        return {"ok": True, "path": path, "stats": stats, "result": result, "sample": sample}
+                return {"ok": False, "error": "no TCEUDP.UPT or TCHFTL.DAT found in default locations", "candidates": []}
+        else:
+            found = [path]
+        results = []
+        for p in found:
+            entries, stats, fp, source = load_phrase_file(p)
+            sample = [
+                [w, keys_to_zhuyin("".join(b + t for b, t in syls))]
+                for w, syls in entries[:5]
+            ]
+            if dry_run:
+                results.append({"ok": True, "dry_run": True, "path": p, "stats": stats, "sample": sample})
+                continue
+            with self.decode_lock:
+                result = self.sidecar.import_user_phrases(entries, source=source)
+            self.sidecar.set_meta("ms_import_fp:" + source, fp)
+            results.append({"ok": True, "path": p, "stats": stats, "result": result, "sample": sample})
+        if not dry_run:
+            self.rerank_cache.clear()
+        # Single-store case keeps the historical response shape; multi-store
+        # callers get an explicit list.
+        return results[0] if len(results) == 1 else {"ok": all(r.get("ok") for r in results), "results": results}
 
     def is_valid_syl(self, syl: str):
         if not syl or len(syl) < 2:

@@ -25,6 +25,7 @@ except Exception:
     pass
 
 from ime_engine.keyboard import to_keys
+import ime_engine.ms_lexicon_import as msmod
 from ime_engine.ms_lexicon_import import load_phrase_file, parse_upt
 from ime_engine.personalization import PersonalizationSidecar
 
@@ -74,6 +75,26 @@ def build_upt(entries) -> bytes:
     struct.pack_into("<I", header, 0x14, 128 + len(records))
     struct.pack_into("<I", header, 0x18, 128 + len(records))
     struct.pack_into("<I", header, 0x1C, len(entries))
+    return bytes(header) + records
+
+
+def build_tchftl(entries, slot_size=68):
+    """Synthetic TCHFTL.DAT ("LTeM" container). entries: [(word, [syls]), ...]"""
+    records = b""
+    for word, syls in entries:
+        rec = bytearray(slot_size)
+        wb = word.encode("utf-16-le")
+        assert len(wb) <= 0x14, "synthetic builder only supports words <= 10 chars"
+        rec[:len(wb)] = wb
+        struct.pack_into("<I", rec, 0x14, len(word))  # redundant char-count field
+        for i, syl in enumerate(syls):
+            struct.pack_into("<I", rec, 0x18 + 4 * i, encode_code(syl))
+        records += bytes(rec)
+    header = bytearray(64)
+    header[4:8] = b"LTeM"
+    struct.pack_into("<I", header, 0x0C, len(entries))  # entry count
+    struct.pack_into("<I", header, 0x10, slot_size)     # slot size
+    struct.pack_into("<I", header, 0x14, 64)            # data offset
     return bytes(header) + records
 
 
@@ -138,8 +159,8 @@ def main():
     assert entries == [] and stats["total_records"] == 0, (entries, stats)
     print("PASS empty upt template")
 
-    # ---- 5. Auto-learned stores are refused ----
-    for name in ("TCHFTL.DAT", "TCLRN.IMD", "TCEUDPX.UPT"):
+    # ---- 5. Non-word stores are refused ----
+    for name in ("TCLRN.IMD", "TCHFTS.DAT", "TCEUDPX.UPT"):
         bad = os.path.join(tmp, name)
         with open(bad, "wb") as f:
             f.write(b"x" * 200)
@@ -148,7 +169,32 @@ def main():
             raise AssertionError(f"{name} should have been refused")
         except ValueError as e:
             assert "refusing" in str(e), e
-    print("PASS denied auto-learn files refused")
+    print("PASS denied non-word stores refused")
+
+    # ---- 5b. Synthetic TCHFTL.DAT (常用新詞自動學習) ----
+    tchftl_entries = [
+        ("收藏價值", ["ㄕㄡ", "ㄘㄤˊ", "ㄐㄧㄚˋ", "ㄓˊ"]),
+        ("解碼速度", ["ㄐㄧㄝˇ", "ㄇㄚˇ", "ㄙㄨˋ", "ㄉㄨˋ"]),
+        ("測", ["ㄘㄜˋ"]),                                        # single char -> skipped
+        ("一二三四五六七八九", ["ㄧˉ"] * 9),                        # >6 chars -> skipped
+    ]
+    tchftl_path = os.path.join(tmp, "TCHFTL.DAT")
+    with open(tchftl_path, "wb") as f:
+        f.write(build_tchftl(tchftl_entries))
+    entries, stats = msmod.parse_tchftl(open(tchftl_path, "rb").read())
+    got = dict(entries)
+    assert got.get("收藏價值") == syl_tuple("ㄕㄡ", "ㄘㄤˊ", "ㄐㄧㄚˋ", "ㄓˊ"), got
+    assert got.get("解碼速度") == syl_tuple("ㄐㄧㄝˇ", "ㄇㄚˇ", "ㄙㄨˋ", "ㄉㄨˋ"), got
+    assert stats["skipped_single_char"] == 1 and stats["skipped_too_long"] == 1, stats
+    # load_phrase_file routes TCHFTL.DAT to the tchftl parser with its own source tag
+    entries2, stats2, _fp2, source2 = load_phrase_file(tchftl_path)
+    assert stats2["format"] == "tchftl" and source2 == "ms-auto-learn", (stats2, source2)
+    # a corrupt phonetic code skips just that record
+    raw = bytearray(build_tchftl([("測試詞", ["ㄘˋ", "ㄕˋ", "ㄑˊ"])]))
+    struct.pack_into("<I", raw, 64 + 0x18 + 4, 0xB000)   # invalid initial index
+    entries3, stats3 = msmod.parse_tchftl(bytes(raw))
+    assert entries3 == [] and stats3["skipped_bad_reading"] == 1, (entries3, stats3)
+    print("PASS tchftl binary parse:", stats2)
 
     # ---- 6. Sidecar import semantics ----
     corrections_path = os.path.join(tmp, "corrections.pkl")
@@ -187,6 +233,50 @@ def main():
     sidecar.set_meta("probe", "42")
     assert sidecar.get_meta("probe") == "42"
     print("PASS meta round-trip")
+
+    # ---- 7. Auto-import state machine across stores (UPT + TCHFTL) ----
+    fake_upt = os.path.join(tmp, "auto_TCEUDP.UPT")
+    with open(fake_upt, "wb") as f:
+        f.write(build_upt([("置中", ["ㄓˋ", "ㄓㄨㄥˉ"])]))
+    fake_tchftl = os.path.join(tmp, "auto_TCHFTL.DAT")
+    with open(fake_tchftl, "wb") as f:
+        f.write(build_tchftl([("收藏價值", ["ㄕㄡ", "ㄘㄤˊ", "ㄐㄧㄚˋ", "ㄓˊ"])]))
+
+    orig_stores = msmod.find_default_phrase_stores
+    msmod.find_default_phrase_stores = lambda: [fake_upt, fake_tchftl]
+    try:
+        auto_sidecar = PersonalizationSidecar(os.path.join(tmp, "auto_memory.db"))
+        r1 = msmod.auto_import_ms_phrases(auto_sidecar)
+        assert r1["status"] == "imported" and len(r1["results"]) == 2, r1
+        assert [r.get("status") for r in r1["results"]] == ["imported", "imported"], r1
+
+        r2 = msmod.auto_import_ms_phrases(auto_sidecar)
+        assert r2["status"] == "unchanged", r2
+        assert all(r.get("status") == "unchanged" for r in r2["results"]), r2
+
+        # change only the TCHFTL store -> only that one re-imports
+        with open(fake_tchftl, "wb") as f:
+            f.write(build_tchftl([
+                ("收藏價值", ["ㄕㄡ", "ㄘㄤˊ", "ㄐㄧㄚˋ", "ㄓˊ"]),
+                ("頭獎金額", ["ㄊㄡˊ", "ㄐㄧㄤˇ", "ㄐㄧㄣ", "ㄜˊ"]),
+            ]))
+        r3 = msmod.auto_import_ms_phrases(auto_sidecar)
+        assert [r.get("status") for r in r3["results"]] == ["unchanged", "imported"], r3
+
+        # delete a word from TCHFTL -> pruned within that source only;
+        # the UPT store's words must survive untouched.
+        with open(fake_tchftl, "wb") as f:
+            f.write(build_tchftl([("收藏價值", ["ㄕㄡ", "ㄘㄤˊ", "ㄐㄧㄚˋ", "ㄓˊ"])]))
+        r4 = msmod.auto_import_ms_phrases(auto_sidecar)
+        assert [r.get("status") for r in r4["results"]] == ["unchanged", "imported"], r4
+        gone = dict(auto_sidecar.lookup_user_words(syl_tuple("ㄊㄡˊ", "ㄐㄧㄤˇ", "ㄐㄧㄣ", "ㄜˊ")))
+        assert gone.get("頭獎金額") is None, gone
+        hits = dict(auto_sidecar.lookup_user_words(syl_tuple("ㄓˋ", "ㄓㄨㄥˉ")))
+        assert "置中" in hits and hits["置中"] > 0, hits
+    finally:
+        msmod.find_default_phrase_stores = orig_stores
+    print("PASS auto-import state machine (multi-store)")
+
     print("\nALL PASS")
     return 0
 
